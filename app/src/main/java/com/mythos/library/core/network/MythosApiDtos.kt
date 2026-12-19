@@ -249,3 +249,19 @@ data class UploadCompleteResponseDto(
 data class UploadAbortRequestDto(
     @SerialName("upload_id") val uploadId: String,
 )
+
+@Serializable
+data class CreateBookmarkRequestDto(
+    @SerialName("file_id") val fileId: Long? = null,
+    val format: String? = null,
+    val label: String,
+    val position: JsonObject,
+    @SerialName("location_label") val locationLabel: String? = null,
+)
+
+@Serializable
+data class CreateBookmarkResponseDto(
+    val ok: Boolean = false,
+    val bookmark: AnnotationItemDto? = null,
+    val error: String? = null,
+)

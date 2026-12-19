@@ -59,6 +59,12 @@ interface MythosApiService {
         @Body body: SaveProgressRequestDto,
     ): Response<SaveProgressResponseDto>
 
+    @POST("/api/v1/books/{id}/bookmarks")
+    suspend fun createBookmark(
+        @Path("id") bookId: Long,
+        @Body body: CreateBookmarkRequestDto,
+    ): Response<CreateBookmarkResponseDto>
+
     @POST("/api/v1/uploads/init")
     suspend fun uploadInit(@Body body: UploadInitRequestDto): Response<UploadInitResponseDto>
 

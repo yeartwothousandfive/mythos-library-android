@@ -39,6 +39,18 @@ interface MythosDao {
     @Query("UPDATE books SET personalRating = :rating WHERE id = :bookId")
     suspend fun updateBookRating(bookId: Long, rating: Int?)
 
+    @Query("UPDATE books SET progressPercent = :percent, readingStatus = CASE WHEN readingStatus = 'not_started' THEN 'reading' ELSE readingStatus END WHERE id = :bookId")
+    suspend fun updateBookProgressPercent(bookId: Long, percent: Double)
+
+    @Query("SELECT * FROM book_files WHERE id = :fileId LIMIT 1")
+    suspend fun getFileById(fileId: Long): BookFileEntity?
+
+    @Query("SELECT * FROM downloads WHERE fileId = :fileId LIMIT 1")
+    suspend fun getDownloadByFileId(fileId: Long): DownloadEntity?
+
+    @Query("SELECT * FROM reading_progress WHERE bookId = :bookId AND format = :format LIMIT 1")
+    suspend fun getProgressForBookFormat(bookId: Long, format: String): ReadingProgressEntity?
+
     @Query("DELETE FROM books WHERE id = :bookId")
     suspend fun deleteBookById(bookId: Long)
 

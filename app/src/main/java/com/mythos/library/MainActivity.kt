@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,6 +12,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -23,6 +23,7 @@ import com.mythos.library.core.network.ServerStatusTracker
 import com.mythos.library.core.ui.theme.MythosTheme
 import com.mythos.library.feature.auth.AuthScreen
 import com.mythos.library.feature.main.MainShellScreen
+import com.mythos.library.feature.reader.ReaderScreen
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.collectLatest
 import javax.inject.Inject
@@ -47,34 +48,50 @@ class MainActivity : ComponentActivity() {
         setContent {
             val session by authStore.sessionFlow.collectAsStateWithLifecycle(initialValue = AuthSession())
             val isWakingServer by statusTracker.isWakingServer.collectAsStateWithLifecycle()
+            var readerBookId by rememberSaveable { mutableStateOf<Long?>(null) }
+            var readerFileId by rememberSaveable { mutableStateOf<Long?>(null) }
 
             LaunchedEffect(Unit) {
                 statusTracker.sessionRevoked.collectLatest {
+                    readerBookId = null
+                    readerFileId = null
                     authStore.clearTokenOnly()
                 }
             }
 
             MythosTheme(dynamicColor = session.dynamicColorEnabled) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    if (session.isAuthenticated) {
-                        MainShellScreen(
-                            session = session,
-                            isWakingServer = isWakingServer,
-                            incomingShareUris = sharedUris,
-                            onConsumeIncomingShares = { sharedUris = emptyList() },
-                            onOpenReader = { _, _ ->
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    "Built-in reader activates next — use External for now.",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            },
-                        )
-                    } else {
-                        AuthScreen(
-                            initialServerUrl = session.serverUrl,
-                            isWakingServer = isWakingServer,
-                        )
+                    val activeReaderBook = readerBookId
+                    val activeReaderFile = readerFileId
+                    when {
+                        !session.isAuthenticated -> {
+                            AuthScreen(
+                                initialServerUrl = session.serverUrl,
+                                isWakingServer = isWakingServer,
+                            )
+                        }
+                        activeReaderBook != null && activeReaderFile != null -> {
+                            ReaderScreen(
+                                bookId = activeReaderBook,
+                                fileId = activeReaderFile,
+                                onClose = {
+                                    readerBookId = null
+                                    readerFileId = null
+                                },
+                            )
+                        }
+                        else -> {
+                            MainShellScreen(
+                                session = session,
+                                isWakingServer = isWakingServer,
+                                incomingShareUris = sharedUris,
+                                onConsumeIncomingShares = { sharedUris = emptyList() },
+                                onOpenReader = { bId, fId ->
+                                    readerBookId = bId
+                                    readerFileId = fId
+                                },
+                            )
+                        }
                     }
                 }
             }

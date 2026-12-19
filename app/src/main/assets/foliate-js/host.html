@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Mythos Reader</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #151311;
+    color: #e9e2d9;
+    font-family: Georgia, serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+  foliate-view {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  #status {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 14px;
+    opacity: 0.78;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div id="status">Opening book…</div>
+<script type="module">
+import './view.js';
+
+const params = new URLSearchParams(window.location.search);
+const bookUrl = params.get('book') || '/book/active.epub';
+const filename = params.get('name') || 'book.epub';
+const initialPosRaw = params.get('pos') || '';
+const initBg = params.get('bg') || '#151311';
+const initFg = params.get('fg') || '#e9e2d9';
+const initFontSize = Number(params.get('fs') || '18') || 18;
+
+document.documentElement.style.background = initBg;
+document.body.style.background = initBg;
+document.body.style.color = initFg;
+
+let view = null;
+let currentTheme = { bg: initBg, fg: initFg, fontSize: initFontSize };
+
+function buildReaderCss({ bg, fg, fontSize }) {
+  return `
+    html, body {
+      background: ${bg} !important;
+      color: ${fg} !important;
+      font-size: ${fontSize}px !important;
+      line-height: 1.65 !important;
+    }
+    a { color: inherit !important; }
+    img, svg { max-width: 100% !important; height: auto !important; }
+  `;
+}
+
+function applyTheme(bg, fg, fontSize) {
+  currentTheme = { bg, fg, fontSize };
+  document.documentElement.style.background = bg;
+  document.body.style.background = bg;
+  document.body.style.color = fg;
+  try {
+    view?.renderer?.setStyles?.(buildReaderCss(currentTheme));
+  } catch (e) {}
+}
+
+function positionToTarget(pos) {
+  if (!pos || typeof pos !== 'object') return null;
+  if (typeof pos.cfi === 'string' && pos.cfi.length > 0) return pos.cfi;
+  if (typeof pos.fraction === 'number' && Number.isFinite(pos.fraction)) {
+    return { fraction: Math.max(0, Math.min(1, pos.fraction)) };
+  }
+  if (typeof pos.sectionIndex === 'number') return pos.sectionIndex;
+  return null;
+}
+
+window.mythosReader = {
+  next: () => view?.next?.(),
+  prev: () => view?.prev?.(),
+  goToFraction: (fraction) => view?.goToFraction?.(Math.max(0, Math.min(1, Number(fraction) || 0))),
+  goToPosition: (posJson) => {
+    try {
+      const target = positionToTarget(JSON.parse(posJson));
+      if (target != null) view?.goTo?.(target);
+    } catch (e) {}
+  },
+  applyTheme,
+};
+
+async function boot() {
+  const statusEl = document.getElementById('status');
+  try {
+    const resp = await fetch(bookUrl);
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const blob = await resp.blob();
+    const file = new File([blob], filename, { type: blob.type || 'application/epub+zip' });
+
+    view = document.createElement('foliate-view');
+    document.body.appendChild(view);
+
+    view.addEventListener('load', ({ detail }) => {
+      try {
+        view.renderer?.setStyles?.(buildReaderCss(currentTheme));
+        detail?.doc?.addEventListener('click', (ev) => {
+          const sel = detail.doc.defaultView?.getSelection?.();
+          if (sel && !sel.isCollapsed) return;
+          if (ev.target?.closest?.('a, button, input')) return;
+          const width = window.innerWidth || 360;
+          const x = ev.clientX ?? width / 2;
+          if (x < width * 0.25) {
+            view.prev();
+          } else if (x > width * 0.75) {
+            view.next();
+          } else {
+            window.MythosBridge?.onCenterTap?.();
+          }
+        });
+      } catch (e) {}
+    });
+
+    view.addEventListener('relocate', ({ detail }) => {
+      const fraction = typeof detail.fraction === 'number' && Number.isFinite(detail.fraction)
+        ? Math.max(0, Math.min(1, detail.fraction))
+        : 0;
+      const sectionIndex = typeof detail.index === 'number' ? detail.index : 0;
+      const position = {
+        cfi: detail.cfi || null,
+        sectionIndex,
+        fraction,
+      };
+      const label = (detail.tocItem?.label || '').trim() ||
+        (detail.location?.total ? `Loc ${detail.location.current} / ${detail.location.total}` : `${Math.round(fraction * 100)}%`);
+      window.MythosBridge?.onRelocate?.(
+        JSON.stringify(position),
+        fraction * 100.0,
+        label
+      );
+    });
+
+    await view.open(file);
+    view.renderer?.setAttribute?.('flow', 'paginated');
+    view.renderer?.setStyles?.(buildReaderCss(currentTheme));
+
+    let initialTarget = null;
+    if (initialPosRaw) {
+      try {
+        initialTarget = positionToTarget(JSON.parse(initialPosRaw));
+      } catch (e) {}
+    }
+    if (initialTarget != null) {
+      await view.init({ lastLocation: initialTarget });
+    } else {
+      await view.init({});
+    }
+    statusEl.remove();
+    window.MythosBridge?.onReady?.();
+  } catch (err) {
+    statusEl.textContent = 'Could not render this book: ' + (err?.message || String(err));
+    window.MythosBridge?.onError?.(err?.message || String(err));
+  }
+}
+
+boot();
+</script>
+</body>
+</html>
