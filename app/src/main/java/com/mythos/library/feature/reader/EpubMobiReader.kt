@@ -31,7 +31,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -941,12 +940,11 @@ private fun BookImage(
     modifier: Modifier = Modifier,
     fitPage: Boolean,
 ) {
-    val bitmap by produceState<Bitmap?>(
-        initialValue = bitmapCache.get(key),
-        key1 = key,
-        key2 = content,
-    ) {
-        value = bitmapCache.get(key) ?: loadBookBitmap(content, key, bitmapCache)
+    var bitmap by remember(content, key) { mutableStateOf(bitmapCache.get(key)) }
+    LaunchedEffect(content, key) {
+        if (bitmap == null) {
+            bitmap = loadBookBitmap(content, key, bitmapCache)
+        }
     }
     val loaded = bitmap
     if (loaded != null) {
