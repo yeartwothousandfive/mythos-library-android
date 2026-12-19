@@ -464,7 +464,7 @@ private suspend fun paginateBook(
                     if (current.items.isNotEmpty()) flush()
                     current.add(
                         PageItem.Image(block.key, block.alt, blockIndex),
-                        heightPx,
+                        heightPx.toFloat(),
                         Locator(chapter.index, blockIndex, 0),
                     )
                     flush()
