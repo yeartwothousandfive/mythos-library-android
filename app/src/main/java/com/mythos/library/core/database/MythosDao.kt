@@ -1,0 +1,95 @@
+package com.mythos.library.core.database
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface MythosDao {
+
+    @Query("SELECT * FROM books ORDER BY COALESCE(lastOpenedAt, createdAt) DESC, id DESC")
+    fun observeAllBooks(): Flow<List<BookEntity>>
+
+    @Query("SELECT * FROM books WHERE readingStatus = 'reading' ORDER BY COALESCE(lastOpenedAt, updatedAt) DESC LIMIT 10")
+    fun observeContinueReading(): Flow<List<BookEntity>>
+
+    @Query("SELECT * FROM books WHERE id = :bookId LIMIT 1")
+    fun observeBook(bookId: Long): Flow<BookEntity?>
+
+    @Query("SELECT * FROM book_files WHERE bookId = :bookId ORDER BY isPrimary DESC, id ASC")
+    fun observeFilesForBook(bookId: Long): Flow<List<BookFileEntity>>
+
+    @Query("SELECT * FROM reading_progress WHERE bookId = :bookId ORDER BY updatedAt DESC")
+    fun observeProgressForBook(bookId: Long): Flow<List<ReadingProgressEntity>>
+
+    @Query("SELECT * FROM annotations WHERE bookId = :bookId ORDER BY COALESCE(updatedAt, createdAt) DESC")
+    fun observeAnnotationsForBook(bookId: Long): Flow<List<AnnotationEntity>>
+
+    @Query("SELECT * FROM collections ORDER BY name ASC")
+    fun observeCollections(): Flow<List<CollectionEntity>>
+
+    @Query("SELECT * FROM series ORDER BY name ASC")
+    fun observeSeries(): Flow<List<SeriesEntity>>
+
+    @Query("SELECT * FROM smart_shelves ORDER BY name ASC")
+    fun observeSmartShelves(): Flow<List<SmartShelfEntity>>
+
+    @Query("SELECT * FROM downloads ORDER BY updatedAtEpochMs DESC")
+    fun observeDownloads(): Flow<List<DownloadEntity>>
+
+    @Query("SELECT COUNT(*) FROM sync_outbox")
+    fun observePendingMutationCount(): Flow<Int>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBooks(books: List<BookEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBookFiles(files: List<BookFileEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertReadingProgress(progress: List<ReadingProgressEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAnnotations(annotations: List<AnnotationEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCollections(collections: List<CollectionEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSeries(series: List<SeriesEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSmartShelves(shelves: List<SmartShelfEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDownload(download: DownloadEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun enqueueMutation(mutation: SyncOutboxEntity): Long
+
+    @Query("SELECT * FROM sync_outbox ORDER BY createdAtEpochMs ASC, id ASC")
+    suspend fun listPendingMutations(): List<SyncOutboxEntity>
+
+    @Query("DELETE FROM sync_outbox WHERE id = :id")
+    suspend fun deleteMutation(id: Long)
+
+    @Query("DELETE FROM books WHERE id NOT IN (:existingIds)")
+    suspend fun deleteBooksNotIn(existingIds: List<Long>)
+
+    @Query("DELETE FROM books")
+    suspend fun clearAllBooks()
+
+    @Query("DELETE FROM collections")
+    suspend fun clearCollections()
+
+    @Query("DELETE FROM series")
+    suspend fun clearSeries()
+
+    @Query("DELETE FROM smart_shelves")
+    suspend fun clearSmartShelves()
+
+    @Query("DELETE FROM annotations")
+    suspend fun clearAnnotations()
+}

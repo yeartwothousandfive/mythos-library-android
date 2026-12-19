@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mythos Library</string>
+    <string name="notification_channel_transfers">Book Transfers</string>
+    <string name="notification_channel_transfers_desc">Progress notifications for offline book downloads and uploads.</string>
+</resources>

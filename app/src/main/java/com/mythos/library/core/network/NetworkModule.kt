@@ -1,0 +1,254 @@
+package com.mythos.library.core.network
+
+import android.os.Build
+import com.mythos.library.BuildConfig
+import com.mythos.library.core.crypto.SecureAuthStore
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Response
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import javax.inject.Inject
+import javax.inject.Qualifier
+import javax.inject.Singleton
+
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class ApiClient
+
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class StorageClient
+
+/**
+ * Tracks slow requests (e.g. Render Free cold starts lasting 15–45s) and emits
+ * global session-revoked signals on HTTP 401 responses.
+ */
+@Singleton
+class ServerStatusTracker @Inject constructor() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val activeRequests = AtomicInteger(0)
+
+    @Volatile
+    private var slowBannerJob: Job? = null
+
+    private val _isWakingServer = MutableStateFlow(false)
+    val isWakingServer: StateFlow<Boolean> = _isWakingServer.asStateFlow()
+
+    private val _sessionRevoked = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val sessionRevoked: SharedFlow<Unit> = _sessionRevoked.asSharedFlow()
+
+    fun onRequestStarted() {
+        if (activeRequests.incrementAndGet() == 1) {
+            slowBannerJob?.cancel()
+            slowBannerJob = scope.launch {
+                delay(COLD_START_HINT_DELAY_MS)
+                if (activeRequests.get() > 0) {
+                    _isWakingServer.value = true
+                }
+            }
+        }
+    }
+
+    fun onRequestFinished() {
+        if (activeRequests.decrementAndGet() <= 0) {
+            activeRequests.set(0)
+            slowBannerJob?.cancel()
+            _isWakingServer.value = false
+        }
+    }
+
+    fun notifySessionRevoked() {
+        _sessionRevoked.tryEmit(Unit)
+    }
+
+    private companion object {
+        const val COLD_START_HINT_DELAY_MS = 3_000L
+    }
+}
+
+/**
+ * Dynamic host rewrite, Bearer injection, BotGuard-compliant User-Agent, and
+ * Render Free cold-start retry (idempotent GET requests on 502/503/504).
+ */
+class MythosApiInterceptor(
+    private val serverUrlProvider: () -> String,
+    private val bearerTokenProvider: () -> String,
+    private val userAgent: String,
+    private val statusTracker: ServerStatusTracker,
+) : Interceptor {
+
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val original = chain.request()
+        val isAbsoluteOverride = original.url.host != PLACEHOLDER_HOST
+        val targetUrl = if (isAbsoluteOverride) {
+            original.url
+        } else {
+            val base = serverUrlProvider().toHttpUrlOrNull()
+                ?: throw IOException("Mythos server URL is not configured.")
+            val basePath = base.encodedPath.trimEnd('/')
+            val combinedPath = if (basePath.isEmpty() || basePath == "/") {
+                original.url.encodedPath
+            } else {
+                "$basePath${original.url.encodedPath}"
+            }
+            original.url.newBuilder()
+                .scheme(base.scheme)
+                .host(base.host)
+                .port(base.port)
+                .encodedPath(combinedPath)
+                .build()
+        }
+
+        val reqBuilder = original.newBuilder()
+            .url(targetUrl)
+            .header("User-Agent", userAgent)
+            .header("Accept", "application/json")
+
+        val token = bearerTokenProvider()
+        val isLoginOrHealth = targetUrl.encodedPath.endsWith("/api/v1/auth/login") ||
+            targetUrl.encodedPath.endsWith("/health")
+        if (token.isNotBlank() && !isLoginOrHealth && original.header("Authorization") == null) {
+            reqBuilder.header("Authorization", "Bearer $token")
+        }
+
+        val request = reqBuilder.build()
+        val isIdempotentGet = request.method.equals("GET", ignoreCase = true)
+
+        statusTracker.onRequestStarted()
+        try {
+            var attempt = 0
+            while (true) {
+                attempt++
+                val response = try {
+                    chain.proceed(request)
+                } catch (ioe: IOException) {
+                    if (isIdempotentGet && attempt <= MAX_COLD_START_RETRIES) {
+                        Thread.sleep(attempt * RETRY_BACKOFF_MS)
+                        continue
+                    }
+                    throw ioe
+                }
+
+                if (response.code == 401 && !isLoginOrHealth && token.isNotBlank()) {
+                    statusTracker.notifySessionRevoked()
+                }
+
+                if (isIdempotentGet && response.code in RETRYABLE_CODES && attempt <= MAX_COLD_START_RETRIES) {
+                    response.close()
+                    Thread.sleep(attempt * RETRY_BACKOFF_MS)
+                    continue
+                }
+
+                return response
+            }
+        } finally {
+            statusTracker.onRequestFinished()
+        }
+    }
+
+    companion object {
+        const val PLACEHOLDER_HOST = "mythos.invalid"
+        const val PLACEHOLDER_BASE_URL = "https://$PLACEHOLDER_HOST/"
+        private const val MAX_COLD_START_RETRIES = 2
+        private const val RETRY_BACKOFF_MS = 2_000L
+        private val RETRYABLE_CODES = setOf(502, 503, 504)
+    }
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+object NetworkModule {
+
+    private fun buildUserAgent(): String {
+        val model = Build.MODEL?.replace(Regex("[^A-Za-z0-9._ -]"), "") ?: "Android"
+        return "MythosAndroid/${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.SDK_INT}; $model)"
+    }
+
+    @Provides
+    @Singleton
+    fun provideJson(): Json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        explicitNulls = false
+        encodeDefaults = true
+    }
+
+    @Provides
+    @Singleton
+    @ApiClient
+    fun provideApiOkHttpClient(
+        authStore: SecureAuthStore,
+        statusTracker: ServerStatusTracker,
+    ): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .addInterceptor(
+            MythosApiInterceptor(
+                serverUrlProvider = { authStore.snapshotServerUrl() },
+                bearerTokenProvider = { authStore.snapshotBearerToken() },
+                userAgent = buildUserAgent(),
+                statusTracker = statusTracker,
+            ),
+        )
+        .build()
+
+    /**
+     * Separate OkHttp client for direct Cloudflare R2 presigned GET/PUT transfers:
+     * MUST NEVER attach the Mythos Bearer Authorization header (R2 returns HTTP 400).
+     */
+    @Provides
+    @Singleton
+    @StorageClient
+    fun provideStorageOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(300, TimeUnit.SECONDS)
+        .writeTimeout(300, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val request = chain.request().newBuilder()
+                .removeHeader("Authorization")
+                .header("User-Agent", buildUserAgent())
+                .build()
+            chain.proceed(request)
+        }
+        .build()
+
+    @Provides
+    @Singleton
+    fun provideRetrofit(
+        @ApiClient apiClient: OkHttpClient,
+        json: Json,
+    ): Retrofit = Retrofit.Builder()
+        .baseUrl(MythosApiInterceptor.PLACEHOLDER_BASE_URL)
+        .client(apiClient)
+        .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+        .build()
+
+    @Provides
+    @Singleton
+    fun provideMythosApiService(retrofit: Retrofit): MythosApiService =
+        retrofit.create(MythosApiService::class.java)
+}
