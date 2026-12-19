@@ -890,7 +890,7 @@ private fun ContinuousScrollBookReader(
             when (val block = entry.blockData) {
                 is Block.Text -> {
                     val annotated = remember(block.text) { block.text.toAnnotatedString() }
-                    val style = remember(block, fontSizeSp) {
+                    val style = remember(block, fontSizeSp, theme.fgArgb) {
                         blockTextStyle(block, fontSizeSp).copy(color = Color(theme.fgArgb))
                     }
                     BasicText(
