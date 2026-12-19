@@ -22,6 +22,7 @@ import com.mythos.library.core.crypto.SecureAuthStore
 import com.mythos.library.core.network.ServerStatusTracker
 import com.mythos.library.core.ui.theme.MythosTheme
 import com.mythos.library.feature.auth.AuthScreen
+import com.mythos.library.feature.logs.LogsScreen
 import com.mythos.library.feature.main.MainShellScreen
 import com.mythos.library.feature.reader.ReaderScreen
 import dagger.hilt.android.AndroidEntryPoint
@@ -50,6 +51,7 @@ class MainActivity : ComponentActivity() {
             val isWakingServer by statusTracker.isWakingServer.collectAsStateWithLifecycle()
             var readerBookId by rememberSaveable { mutableStateOf<Long?>(null) }
             var readerFileId by rememberSaveable { mutableStateOf<Long?>(null) }
+            var showLogs by rememberSaveable { mutableStateOf(false) }
 
             LaunchedEffect(Unit) {
                 statusTracker.sessionRevoked.collectLatest {
@@ -64,10 +66,17 @@ class MainActivity : ComponentActivity() {
                     val activeReaderBook = readerBookId
                     val activeReaderFile = readerFileId
                     when {
+                        showLogs -> {
+                            LogsScreen(
+                                serverUrl = session.serverUrl,
+                                onBack = { showLogs = false },
+                            )
+                        }
                         !session.isAuthenticated -> {
                             AuthScreen(
                                 initialServerUrl = session.serverUrl,
                                 isWakingServer = isWakingServer,
+                                onOpenLogs = { showLogs = true },
                             )
                         }
                         activeReaderBook != null && activeReaderFile != null -> {
@@ -90,6 +99,7 @@ class MainActivity : ComponentActivity() {
                                     readerBookId = bId
                                     readerFileId = fId
                                 },
+                                onOpenLogs = { showLogs = true },
                             )
                         }
                     }

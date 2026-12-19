@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mythos.library.BuildConfig
 import com.mythos.library.core.crypto.SecureAuthStore
+import com.mythos.library.core.logging.AppLogger
+import com.mythos.library.core.logging.LogRedactor
 import com.mythos.library.core.network.MobileLoginRequestDto
 import com.mythos.library.core.network.MobileLoginResponseDto
 import com.mythos.library.core.network.MythosApiService
@@ -37,6 +39,7 @@ class AuthViewModel @Inject constructor(
     private val api: MythosApiService,
     private val authStore: SecureAuthStore,
     private val json: Json,
+    private val logger: AppLogger,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AuthUiState())
@@ -78,11 +81,13 @@ class AuthViewModel @Inject constructor(
 
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null, infoMessage = null) }
+            logger.i("Auth", "Verifying server ${LogRedactor.formatHostOnly(normalized)}")
             runCatching {
                 api.health("$normalized/health")
             }.onSuccess { response ->
                 val ok = response.isSuccessful && response.body()?.status == "ok"
                 if (ok) {
+                    logger.i("Auth", "Server health verified")
                     authStore.saveServerUrl(normalized)
                     _uiState.update {
                         it.copy(
@@ -94,6 +99,7 @@ class AuthViewModel @Inject constructor(
                         )
                     }
                 } else {
+                    logger.w("Auth", "Server health check rejected (HTTP ${response.code()})")
                     _uiState.update {
                         it.copy(
                             isBusy = false,
@@ -102,6 +108,7 @@ class AuthViewModel @Inject constructor(
                     }
                 }
             }.onFailure { err ->
+                logger.e("Auth", "Server health check failed: ${err.localizedMessage ?: err.javaClass.simpleName}", err)
                 _uiState.update {
                     it.copy(
                         isBusy = false,
@@ -156,6 +163,7 @@ class AuthViewModel @Inject constructor(
             }.onSuccess { response ->
                 val body = response.body()
                 if (response.isSuccessful && body?.ok == true && !body.token.isNullOrBlank()) {
+                    logger.i("Auth", "PIN sign-in succeeded (tokenId=${body.tokenId ?: 0L})")
                     authStore.saveCredentials(
                         serverUrl = serverUrl,
                         bearerToken = body.token,
@@ -176,9 +184,11 @@ class AuthViewModel @Inject constructor(
                         !errDto?.error.isNullOrBlank() -> errDto!!.error!!
                         else -> "Sign in failed (HTTP ${response.code()})."
                     }
+                    logger.w("Auth", "PIN sign-in failed (HTTP ${response.code()}): $message")
                     _uiState.update { it.copy(isBusy = false, pin = "", errorMessage = message) }
                 }
             }.onFailure { err ->
+                logger.e("Auth", "PIN sign-in connection failed: ${err.localizedMessage ?: err.javaClass.simpleName}", err)
                 _uiState.update {
                     it.copy(
                         isBusy = false,

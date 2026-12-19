@@ -3,6 +3,8 @@ package com.mythos.library.core.network
 import android.os.Build
 import com.mythos.library.BuildConfig
 import com.mythos.library.core.crypto.SecureAuthStore
+import com.mythos.library.core.logging.AppLogger
+import com.mythos.library.core.logging.LogLevel
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -98,6 +100,7 @@ class MythosApiInterceptor(
     private val bearerTokenProvider: () -> String,
     private val userAgent: String,
     private val statusTracker: ServerStatusTracker,
+    private val logCallback: ((LogLevel, String, String) -> Unit)? = null,
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -136,6 +139,9 @@ class MythosApiInterceptor(
 
         val request = reqBuilder.build()
         val isIdempotentGet = request.method.equals("GET", ignoreCase = true)
+        val displayTarget = "${request.method} ${targetUrl.encodedPath}"
+        val isCoverFetch = targetUrl.encodedPath.contains("/cover", ignoreCase = true)
+        val startedAtMs = System.currentTimeMillis()
 
         statusTracker.onRequestStarted()
         try {
@@ -146,22 +152,51 @@ class MythosApiInterceptor(
                     chain.proceed(request)
                 } catch (ioe: IOException) {
                     if (isIdempotentGet && attempt <= MAX_COLD_START_RETRIES) {
+                        logCallback?.invoke(
+                            LogLevel.WARN,
+                            "HTTP",
+                            "$displayTarget error (${ioe.javaClass.simpleName}: ${ioe.message}); retry $attempt/$MAX_COLD_START_RETRIES",
+                        )
                         Thread.sleep(attempt * RETRY_BACKOFF_MS)
                         continue
                     }
+                    val elapsedMs = System.currentTimeMillis() - startedAtMs
+                    logCallback?.invoke(
+                        LogLevel.ERROR,
+                        "HTTP",
+                        "$displayTarget failed after ${elapsedMs}ms (${ioe.javaClass.simpleName}: ${ioe.message})",
+                    )
                     throw ioe
                 }
 
                 if (response.code == 401 && !isLoginOrHealth && token.isNotBlank()) {
+                    logCallback?.invoke(LogLevel.WARN, "Auth", "HTTP 401 on $displayTarget — session revoked")
                     statusTracker.notifySessionRevoked()
                 }
 
                 if (isIdempotentGet && response.code in RETRYABLE_CODES && attempt <= MAX_COLD_START_RETRIES) {
+                    logCallback?.invoke(
+                        LogLevel.WARN,
+                        "HTTP",
+                        "$displayTarget -> HTTP ${response.code}; cold-start retry $attempt/$MAX_COLD_START_RETRIES",
+                    )
                     response.close()
                     Thread.sleep(attempt * RETRY_BACKOFF_MS)
                     continue
                 }
 
+                val elapsedMs = System.currentTimeMillis() - startedAtMs
+                val responseLevel = when {
+                    response.code >= 500 -> LogLevel.ERROR
+                    response.code >= 400 -> LogLevel.WARN
+                    isCoverFetch -> LogLevel.DEBUG
+                    else -> LogLevel.INFO
+                }
+                logCallback?.invoke(
+                    responseLevel,
+                    "HTTP",
+                    "$displayTarget -> HTTP ${response.code} (${elapsedMs}ms)",
+                )
                 return response
             }
         } finally {
@@ -202,6 +237,7 @@ object NetworkModule {
     fun provideApiOkHttpClient(
         authStore: SecureAuthStore,
         statusTracker: ServerStatusTracker,
+        appLogger: AppLogger,
     ): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(60, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -212,6 +248,7 @@ object NetworkModule {
                 bearerTokenProvider = { authStore.snapshotBearerToken() },
                 userAgent = buildUserAgent(),
                 statusTracker = statusTracker,
+                logCallback = { level, tag, message -> appLogger.log(level, tag, message) },
             ),
         )
         .build()
@@ -223,7 +260,9 @@ object NetworkModule {
     @Provides
     @Singleton
     @StorageClient
-    fun provideStorageOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+    fun provideStorageOkHttpClient(
+        appLogger: AppLogger,
+    ): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(300, TimeUnit.SECONDS)
         .writeTimeout(300, TimeUnit.SECONDS)
@@ -232,7 +271,22 @@ object NetworkModule {
                 .removeHeader("Authorization")
                 .header("User-Agent", buildUserAgent())
                 .build()
-            chain.proceed(request)
+            val target = "${request.method} ${request.url.host}${request.url.encodedPath}"
+            val startedAtMs = System.currentTimeMillis()
+            try {
+                val response = chain.proceed(request)
+                val elapsedMs = System.currentTimeMillis() - startedAtMs
+                val level = if (response.isSuccessful) LogLevel.INFO else LogLevel.ERROR
+                appLogger.log(level, "Storage", "$target -> HTTP ${response.code} (${elapsedMs}ms)")
+                response
+            } catch (ioe: IOException) {
+                val elapsedMs = System.currentTimeMillis() - startedAtMs
+                appLogger.e(
+                    "Storage",
+                    "$target failed after ${elapsedMs}ms (${ioe.javaClass.simpleName}: ${ioe.message})",
+                )
+                throw ioe
+            }
         }
         .build()
 

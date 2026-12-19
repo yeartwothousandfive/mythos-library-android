@@ -3,4 +3,7 @@
     <files-path
         name="downloaded_books"
         path="books/" />
+    <files-path
+        name="app_logs"
+        path="logs/" />
 </paths>

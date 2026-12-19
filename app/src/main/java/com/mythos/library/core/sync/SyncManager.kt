@@ -15,6 +15,7 @@ import com.mythos.library.core.crypto.SecureAuthStore
 import com.mythos.library.core.database.MythosDao
 import com.mythos.library.core.database.MythosDatabase
 import com.mythos.library.core.database.SyncOutboxEntity
+import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.network.MythosApiService
 import com.mythos.library.core.network.SaveProgressRequestDto
 import dagger.assisted.Assisted
@@ -51,6 +52,7 @@ class SyncManager @Inject constructor(
     private val dao: MythosDao,
     private val authStore: SecureAuthStore,
     private val json: Json,
+    private val logger: AppLogger,
 ) {
     private val _syncState = MutableStateFlow(SyncState())
     val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
@@ -61,6 +63,7 @@ class SyncManager @Inject constructor(
         }
 
         _syncState.value = _syncState.value.copy(isSyncing = true, lastError = null)
+        logger.i("Sync", "Starting sync (forceFull=$forceFull)")
         return runCatching {
             drainOutbox()
 
@@ -116,7 +119,12 @@ class SyncManager @Inject constructor(
                 storageUsedBytes = payload.storage.usedBytes,
                 storageQuotaBytes = payload.storage.quotaBytes,
             )
+            logger.i(
+                "Sync",
+                "Sync complete (fullSync=${payload.fullSync}, books=${bookEntities.size}, totalIds=${payload.existingBookIds.size}, annotations=${annotations.size})",
+            )
         }.onFailure { err ->
+            logger.e("Sync", "Sync failed: ${err.localizedMessage ?: err.javaClass.simpleName}", err)
             _syncState.value = _syncState.value.copy(
                 isSyncing = false,
                 lastError = err.localizedMessage ?: "Sync failed",
@@ -180,6 +188,7 @@ class SyncManager @Inject constructor(
             if (handled) {
                 dao.deleteMutation(item.id)
             } else {
+                logger.w("Sync", "Outbox mutation failed (type=${item.mutationType}, entityId=${item.entityId})")
                 allSucceeded = false
             }
         }

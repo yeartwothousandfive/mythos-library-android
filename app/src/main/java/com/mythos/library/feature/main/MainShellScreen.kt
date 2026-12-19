@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
@@ -167,6 +168,7 @@ fun MainShellScreen(
     incomingShareUris: List<Uri> = emptyList(),
     onConsumeIncomingShares: () -> Unit = {},
     onOpenReader: (bookId: Long, fileId: Long) -> Unit = { _, _ -> },
+    onOpenLogs: () -> Unit = {},
     viewModel: MainShellViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -260,6 +262,9 @@ fun MainShellScreen(
                         IconButton(onClick = { viewModel.sync(forceFull = true) }) {
                             Icon(Icons.Rounded.Refresh, contentDescription = "Sync now")
                         }
+                        IconButton(onClick = onOpenLogs) {
+                            Icon(Icons.Rounded.BugReport, contentDescription = "App logs")
+                        }
                         IconButton(onClick = { viewModel.toggleDynamicColor(session.dynamicColorEnabled) }) {
                             Icon(Icons.Rounded.Palette, contentDescription = "Toggle Material You color")
                         }
@@ -338,6 +343,7 @@ fun MainShellScreen(
                                 lastSyncError = syncState.lastError,
                                 onRefresh = { viewModel.sync(forceFull = false) },
                                 onBookClick = { activeBookId = it },
+                                onOpenLogs = onOpenLogs,
                             )
                             TopTab.LIBRARY -> LibraryScreen(
                                 serverUrl = session.serverUrl,

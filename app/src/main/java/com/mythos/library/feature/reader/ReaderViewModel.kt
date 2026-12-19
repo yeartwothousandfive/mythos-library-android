@@ -7,6 +7,7 @@ import com.mythos.library.core.database.BookEntity
 import com.mythos.library.core.database.BookFileEntity
 import com.mythos.library.core.database.MythosDao
 import com.mythos.library.core.database.ReadingProgressEntity
+import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.network.CreateBookmarkRequestDto
 import com.mythos.library.core.network.MythosApiService
 import com.mythos.library.core.network.ReadingProgressDto
@@ -72,6 +73,7 @@ class ReaderViewModel @Inject constructor(
     private val syncManager: SyncManager,
     val transferManager: TransferManager,
     private val json: Json,
+    private val logger: AppLogger,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ReaderUiState())
@@ -88,6 +90,7 @@ class ReaderViewModel @Inject constructor(
             val localFile = download?.takeIf { it.status == TransferManager.STATUS_COMPLETED }?.let { File(it.localPath) }
 
             if (book == null || file == null || localFile == null || !localFile.exists()) {
+                logger.w("Reader", "Cannot open reader for bookId=$bookId fileId=$fileId: local file missing")
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -96,6 +99,7 @@ class ReaderViewModel @Inject constructor(
                 }
                 return@launch
             }
+            logger.i("Reader", "Opened bookId=$bookId fileId=$fileId (${file.format.uppercase()})")
 
             val savedProgress = dao.getProgressForBookFormat(bookId, file.format)
             val annotations = dao.observeAnnotationsForBook(bookId).first()
@@ -270,6 +274,7 @@ class ReaderViewModel @Inject constructor(
                     _uiState.update { it.copy(baseUpdatedAt = serverUpdatedAt) }
                 }
                 response.code() == 409 -> {
+                    logger.w("Reader", "Progress conflict (HTTP 409) for bookId=${book.id}")
                     val conflictBody = response.errorBody()?.string()?.let { raw ->
                         runCatching { json.decodeFromString<SaveProgressResponseDto>(raw) }.getOrNull()
                     }
@@ -277,9 +282,13 @@ class ReaderViewModel @Inject constructor(
                         _uiState.update { it.copy(conflictProgress = conflictBody.serverProgress) }
                     }
                 }
-                else -> syncManager.enqueueProgressSave(book.id, request)
+                else -> {
+                    logger.w("Reader", "Progress save HTTP ${response.code()} for bookId=${book.id}; queued in outbox")
+                    syncManager.enqueueProgressSave(book.id, request)
+                }
             }
-        }.onFailure {
+        }.onFailure { err ->
+            logger.w("Reader", "Progress save offline/failed for bookId=${book.id}; queued in outbox (${err.localizedMessage ?: err.javaClass.simpleName})")
             syncManager.enqueueProgressSave(book.id, request)
         }
     }

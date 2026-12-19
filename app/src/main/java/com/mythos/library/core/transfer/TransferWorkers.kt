@@ -23,6 +23,7 @@ import com.mythos.library.R
 import com.mythos.library.core.database.BookFileEntity
 import com.mythos.library.core.database.DownloadEntity
 import com.mythos.library.core.database.MythosDao
+import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.network.ApiClient
 import com.mythos.library.core.network.MythosApiInterceptor
 import com.mythos.library.core.network.MythosApiService
@@ -59,6 +60,7 @@ data class StagedUpload(
 class TransferManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val dao: MythosDao,
+    private val logger: AppLogger,
 ) {
     fun booksRootDir(): File = File(context.filesDir, "books").apply { mkdirs() }
 
@@ -108,6 +110,7 @@ class TransferManager @Inject constructor(
             ExistingWorkPolicy.REPLACE,
             request,
         )
+        logger.i("Transfer", "Queued download bookId=$bookId fileId=${file.id} (${file.format.uppercase()})")
     }
 
     suspend fun removeLocalDownload(download: DownloadEntity) {
@@ -187,6 +190,7 @@ class TransferManager @Inject constructor(
             .build()
 
         WorkManager.getInstance(context).enqueue(request)
+        logger.i("Transfer", "Queued upload '${staged.originalFilename}' (${staged.sizeBytes} bytes)")
     }
 
     fun buildExternalOpenIntent(file: File, mimeType: String): Intent {
@@ -233,6 +237,7 @@ class DownloadBookWorker @AssistedInject constructor(
     @StorageClient private val storageClient: OkHttpClient,
     private val dao: MythosDao,
     private val transferManager: TransferManager,
+    private val logger: AppLogger,
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
@@ -362,8 +367,10 @@ class DownloadBookWorker @AssistedInject constructor(
                         updatedAtEpochMs = System.currentTimeMillis(),
                     ),
                 )
+                logger.i("Transfer", "Download completed bookId=$bookId fileId=$fileId ($bytesReadTotal bytes)")
                 Result.success()
             } catch (e: Throwable) {
+                logger.e("Transfer", "Download failed bookId=$bookId fileId=$fileId: ${e.localizedMessage ?: e.javaClass.simpleName}", e)
                 partFile.delete()
                 dao.upsertDownload(
                     DownloadEntity(
@@ -424,6 +431,7 @@ class UploadBookWorker @AssistedInject constructor(
     @ApiClient private val apiClient: OkHttpClient,
     @StorageClient private val storageClient: OkHttpClient,
     private val syncManager: SyncManager,
+    private val logger: AppLogger,
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
@@ -515,9 +523,11 @@ class UploadBookWorker @AssistedInject constructor(
                 }
 
                 uploadId = null // Consumed cleanly
+                logger.i("Transfer", "Upload completed '$filename' ($sizeBytes bytes)")
                 syncManager.syncNow(forceFull = false)
                 Result.success()
             } catch (e: Throwable) {
+                logger.e("Transfer", "Upload failed '$filename': ${e.localizedMessage ?: e.javaClass.simpleName}", e)
                 uploadId?.let { id ->
                     runCatching { api.uploadAbort(UploadAbortRequestDto(id)) }
                 }

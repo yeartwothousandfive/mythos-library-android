@@ -10,6 +10,7 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.network.ApiClient
 import dagger.hilt.android.HiltAndroidApp
 import okhttp3.OkHttpClient
@@ -25,6 +26,9 @@ class MythosApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
     @ApiClient
     lateinit var apiClient: OkHttpClient
 
+    @Inject
+    lateinit var appLogger: AppLogger
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(workerFactory)
@@ -32,6 +36,11 @@ class MythosApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
 
     override fun onCreate() {
         super.onCreate()
+        appLogger.installCrashHandler()
+        appLogger.i(
+            "App",
+            "Started Mythos Library v${BuildConfig.VERSION_NAME} (API ${Build.VERSION.SDK_INT}, ${Build.MANUFACTURER} ${Build.MODEL})",
+        )
         createNotificationChannels()
     }
 
