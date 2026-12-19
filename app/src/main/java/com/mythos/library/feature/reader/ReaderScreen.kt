@@ -58,6 +58,11 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mythos.library.core.logging.LogLevel
 
+private val REFLOWABLE_BOOK_FORMATS = setOf("epub", "mobi", "azw", "azw3", "kf8")
+
+private fun isReflowableBookFormat(format: String?): Boolean =
+    format?.lowercase() in REFLOWABLE_BOOK_FORMATS
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReaderScreen(
@@ -141,14 +146,14 @@ fun ReaderScreen(
                 val file = state.file!!
                 val localFile = state.localFile!!
                 when (file.format.lowercase()) {
-                    "epub", "mobi" -> EpubMobiReaderView(
+                    "epub", "mobi", "azw", "azw3", "kf8" -> EpubMobiReaderView(
                         localFile = localFile,
                         filename = file.originalFilename,
-                        mimeType = file.mimeType,
                         initialPositionJson = state.initialPositionJson,
                         jumpPositionJson = state.jumpPositionJson,
                         theme = state.theme,
                         fontSizeSp = state.fontSizeSp,
+                        continuousScroll = state.continuousScroll,
                         onRelocate = viewModel::onPositionChanged,
                         onCenterTap = { showChrome = !showChrome },
                         onJumpConsumed = viewModel::consumeJumpPosition,
@@ -323,7 +328,7 @@ fun ReaderScreen(
                     }
                 }
 
-                if (state.file?.format?.lowercase() in setOf("epub", "mobi", "txt")) {
+                if (isReflowableBookFormat(state.file?.format) || state.file?.format?.lowercase() == "txt") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -334,6 +339,27 @@ fun ReaderScreen(
                             OutlinedButton(onClick = { viewModel.adjustFontSize(-2) }) { Text("A-") }
                             OutlinedButton(onClick = { viewModel.adjustFontSize(2) }) { Text("A+") }
                         }
+                    }
+                }
+
+                if (isReflowableBookFormat(state.file?.format)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Continuous Scroll", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Scroll continuously instead of turning pages",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.continuousScroll,
+                            onCheckedChange = viewModel::setContinuousScroll,
+                        )
                     }
                 }
 

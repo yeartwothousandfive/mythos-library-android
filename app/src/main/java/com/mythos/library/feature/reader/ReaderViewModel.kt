@@ -61,6 +61,7 @@ data class ReaderUiState(
     val conflictProgress: ReadingProgressDto? = null,
     val theme: ReaderTheme = ReaderTheme.DARK,
     val fontSizeSp: Int = 18,
+    val continuousScroll: Boolean = false,
     val comicRtl: Boolean = false,
     val bookmarks: List<AnnotationEntity> = emptyList(),
     val statusNotice: String? = null,
@@ -87,7 +88,13 @@ class ReaderViewModel @Inject constructor(
         // book's state (file, position, bookmarks) so its renderer never flashes for the new book.
         // Reader appearance preferences are kept.
         _uiState.update {
-            ReaderUiState(isLoading = true, theme = it.theme, fontSizeSp = it.fontSizeSp, comicRtl = it.comicRtl)
+            ReaderUiState(
+                isLoading = true,
+                theme = it.theme,
+                fontSizeSp = it.fontSizeSp,
+                continuousScroll = it.continuousScroll,
+                comicRtl = it.comicRtl,
+            )
         }
         viewModelScope.launch {
             val book = dao.observeBook(bookId).first()
@@ -195,6 +202,10 @@ class ReaderViewModel @Inject constructor(
 
     fun adjustFontSize(delta: Int) {
         _uiState.update { it.copy(fontSizeSp = (it.fontSizeSp + delta).coerceIn(13, 30)) }
+    }
+
+    fun setContinuousScroll(enabled: Boolean) {
+        _uiState.update { it.copy(continuousScroll = enabled) }
     }
 
     fun toggleComicRtl() {

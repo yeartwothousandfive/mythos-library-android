@@ -114,7 +114,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.biometric)
-    implementation(libs.androidx.webkit)
+    implementation(libs.jsoup)
     implementation(libs.google.material)
 
     implementation(platform(libs.androidx.compose.bom))

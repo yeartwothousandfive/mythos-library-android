@@ -27,11 +27,10 @@
 -keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
 -keep class com.mythos.library.core.network.MythosApiService { *; }
 
-# Keep WebView @JavascriptInterface bridge methods for offline EPUB/MOBI reader
--keepattributes JavascriptInterface
--keepclassmembers class * {
-    @android.webkit.JavascriptInterface <methods>;
-}
+# Native EPUB/MOBI/AZW3 reader parser (jsoup HTML/XML)
+-keep class org.jsoup.** { *; }
+-dontwarn com.google.re2j.**
+-dontwarn org.jspecify.**
 
 # OkHttp / Okio optional platform classes
 -dontwarn okhttp3.**

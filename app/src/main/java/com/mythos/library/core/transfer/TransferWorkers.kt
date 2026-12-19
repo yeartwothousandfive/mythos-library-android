@@ -137,11 +137,19 @@ class TransferManager @Inject constructor(
             val filename = resolveDisplayName(uri) ?: "book_${System.currentTimeMillis()}.epub"
             val ext = filename.substringAfterLast('.', "").lowercase()
             if (ext !in SUPPORTED_UPLOAD_FORMATS) {
-                error("Unsupported format '.$ext'. Allowed: EPUB, PDF, CBZ, CBR, MOBI, TXT.")
+                error("Unsupported format '.$ext'. Allowed: EPUB, PDF, CBZ, CBR, MOBI, AZW3, TXT.")
             }
+            // AZW/AZW3 are Kindle MOBI-family containers. The server accepts them as `mobi`
+            // (validated by BOOKMOBI/TEXtREAd magic) and the native reader detects KF8 by content.
+            val uploadFilename = if (ext == "azw" || ext == "azw3") {
+                filename.substringBeforeLast('.') + ".mobi"
+            } else {
+                filename
+            }
+            val uploadExt = uploadFilename.substringAfterLast('.', "").lowercase()
 
             val stagingDir = File(context.cacheDir, "upload_staging").apply { mkdirs() }
-            val tempFile = File(stagingDir, "stage_${System.currentTimeMillis()}_${filename.hashCode()}.$ext")
+            val tempFile = File(stagingDir, "stage_${System.currentTimeMillis()}_${filename.hashCode()}.$uploadExt")
             val digest = MessageDigest.getInstance("SHA-256")
             var totalBytes = 0L
 
@@ -164,10 +172,11 @@ class TransferManager @Inject constructor(
             }
 
             val shaHex = digest.digest().joinToString("") { "%02x".format(it) }
-            logger.i("Transfer", "Staged upload '$filename' ($totalBytes bytes, sha256=${shaHex.take(12)}…)")
+            val stagedLabel = if (uploadFilename != filename) "$filename as '$uploadFilename'" else "'$filename'"
+            logger.i("Transfer", "Staged upload $stagedLabel ($totalBytes bytes, sha256=${shaHex.take(12)}…)")
             StagedUpload(
                 cachePath = tempFile.absolutePath,
-                originalFilename = filename,
+                originalFilename = uploadFilename,
                 sizeBytes = totalBytes,
                 sha256 = shaHex,
             )
@@ -228,7 +237,7 @@ class TransferManager @Inject constructor(
         const val STATUS_COMPLETED = "COMPLETED"
         const val STATUS_FAILED = "FAILED"
         const val STATUS_REMOVED = "REMOVED"
-        val SUPPORTED_UPLOAD_FORMATS = setOf("epub", "pdf", "cbz", "cbr", "mobi", "txt")
+        val SUPPORTED_UPLOAD_FORMATS = setOf("epub", "pdf", "cbz", "cbr", "mobi", "azw", "azw3", "txt")
     }
 }
 

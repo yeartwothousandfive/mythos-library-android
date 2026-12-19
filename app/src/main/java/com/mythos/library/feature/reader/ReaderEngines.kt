@@ -1,22 +1,12 @@
 package com.mythos.library.feature.reader
 
-import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.pdf.PdfRenderer
-import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
-import android.webkit.ConsoleMessage
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -59,8 +49,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.webkit.WebViewAssetLoader
 import com.mythos.library.core.logging.LogLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -72,9 +60,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
-import java.io.ByteArrayInputStream
 import java.io.File
-import java.io.FileInputStream
 import java.util.zip.ZipFile
 
 object ReaderHelpers {
@@ -128,164 +114,6 @@ object ReaderHelpers {
         if (fraction != null) return (fraction * (totalParagraphs - 1)).toInt().coerceIn(0, totalParagraphs - 1)
         return 0
     }
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-fun EpubMobiReaderView(
-    localFile: File,
-    filename: String,
-    mimeType: String,
-    initialPositionJson: String?,
-    jumpPositionJson: String?,
-    theme: ReaderTheme,
-    fontSizeSp: Int,
-    onRelocate: (positionJson: String, percent: Double, label: String) -> Unit,
-    onCenterTap: () -> Unit,
-    onJumpConsumed: () -> Unit,
-    onLog: (LogLevel, String, Throwable?) -> Unit = { _, _, _ -> },
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
-
-    val assetLoader = remember(localFile.absolutePath) {
-        WebViewAssetLoader.Builder()
-            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
-            .addPathHandler("/book/") { path ->
-                if (path.startsWith("active.")) {
-                    WebResourceResponse(mimeType, null, FileInputStream(localFile))
-                } else {
-                    null
-                }
-            }
-            .build()
-    }
-
-    LaunchedEffect(theme, fontSizeSp, webViewRef) {
-        webViewRef?.evaluateJavascript(
-            "window.mythosReader?.applyTheme('${theme.bgHex}','${theme.fgHex}',$fontSizeSp);",
-            null,
-        )
-    }
-
-    LaunchedEffect(jumpPositionJson, webViewRef) {
-        if (!jumpPositionJson.isNullOrBlank() && webViewRef != null) {
-            val escaped = jumpPositionJson.replace("\\", "\\\\").replace("'", "\\'")
-            webViewRef?.evaluateJavascript("window.mythosReader?.goToPosition('$escaped');", null)
-            onJumpConsumed()
-        }
-    }
-
-    AndroidView(
-        modifier = modifier.fillMaxSize(),
-        factory = { ctx ->
-            WebView(ctx).apply {
-                setBackgroundColor(theme.bgArgb.toInt())
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = false
-                settings.allowFileAccess = false
-                settings.allowContentAccess = false
-                settings.builtInZoomControls = false
-                settings.displayZoomControls = false
-
-                addJavascriptInterface(
-                    object {
-                        @JavascriptInterface
-                        fun onRelocate(positionJson: String, percent: Double, label: String) {
-                            post { onRelocate(positionJson, percent, label) }
-                        }
-
-                        @JavascriptInterface
-                        fun onCenterTap() {
-                            post { onCenterTap() }
-                        }
-
-                        @JavascriptInterface
-                        fun onReady() {
-                            post { onLog(LogLevel.INFO, "EPUB/MOBI renderer ready ($filename)", null) }
-                        }
-
-                        @JavascriptInterface
-                        fun onError(message: String) {
-                            post { onLog(LogLevel.ERROR, "EPUB/MOBI renderer error ($filename): $message", null) }
-                        }
-                    },
-                    "MythosBridge",
-                )
-
-                webChromeClient = object : WebChromeClient() {
-                    override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
-                        val level = when (consoleMessage.messageLevel()) {
-                            ConsoleMessage.MessageLevel.ERROR -> LogLevel.ERROR
-                            ConsoleMessage.MessageLevel.WARNING -> LogLevel.WARN
-                            else -> null
-                        }
-                        if (level != null) {
-                            val src = consoleMessage.sourceId()?.substringAfterLast('/').orEmpty()
-                            onLog(
-                                level,
-                                "WebView JS [$src:${consoleMessage.lineNumber()}]: ${consoleMessage.message()}",
-                                null,
-                            )
-                        }
-                        return super.onConsoleMessage(consoleMessage)
-                    }
-                }
-
-                webViewClient = object : WebViewClient() {
-                    override fun shouldInterceptRequest(
-                        view: WebView,
-                        request: WebResourceRequest,
-                    ): WebResourceResponse {
-                        val uri = request.url
-                        // Strictly sandbox: block all external hosts so untrusted EPUBs cannot phone home
-                        if (uri.host != WebViewAssetLoader.DEFAULT_DOMAIN) {
-                            onLog(LogLevel.WARN, "Blocked external WebView request to host '${uri.host}'", null)
-                            return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
-                        }
-                        return assetLoader.shouldInterceptRequest(uri)
-                            ?: WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
-                    }
-
-                    override fun onReceivedError(
-                        view: WebView,
-                        request: WebResourceRequest,
-                        error: WebResourceError,
-                    ) {
-                        onLog(
-                            LogLevel.ERROR,
-                            "WebView resource error (${error.errorCode}: ${error.description}) on ${request.url.encodedPath}",
-                            null,
-                        )
-                    }
-                }
-
-                val ext = localFile.extension.ifBlank { "epub" }
-                val hostUri = Uri.Builder()
-                    .scheme("https")
-                    .authority(WebViewAssetLoader.DEFAULT_DOMAIN)
-                    .path("/assets/foliate-js/host.html")
-                    .appendQueryParameter("book", "/book/active.$ext")
-                    .appendQueryParameter("name", filename)
-                    .appendQueryParameter("bg", theme.bgHex)
-                    .appendQueryParameter("fg", theme.fgHex)
-                    .appendQueryParameter("fs", fontSizeSp.toString())
-                    .apply {
-                        if (!initialPositionJson.isNullOrBlank()) {
-                            appendQueryParameter("pos", initialPositionJson)
-                        }
-                    }
-                    .build()
-                loadUrl(hostUri.toString())
-                webViewRef = this
-            }
-        },
-        onRelease = { wv ->
-            wv.destroy()
-            webViewRef = null
-        },
-    )
 }
 
 @Composable

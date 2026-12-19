@@ -8,7 +8,7 @@ A native **Kotlin + Jetpack Compose + Material 3 (Material You)** Android client
 - **Zero Hardcoded Server URLs**: Connect to any self-hosted Mythos Library instance on first launch with your server URL and 6-digit PIN. Server URL and revocable Bearer tokens are encrypted on-device with **Android Keystore (AES-256-GCM)** + Jetpack DataStore.
 - **Offline-First Single Source of Truth**: Room SQLite database with FTS4 search, authenticated Coil cover caching, SHA-256 verified book downloads, and WorkManager mutation outbox sync.
 - **100% Cross-Device Reader Parity**:
-  - **EPUB & MOBI**: Offline sandboxed `foliate-js` via `WebViewAssetLoader` (identical EPUB CFI bookmarks & highlights with Mythos Web).
+  - **EPUB, MOBI & AZW3**: Pure native Kotlin parser (jsoup + `java.util.zip`) and Jetpack Compose reader with page-turn tap zones/swipe, an optional continuous-scroll mode, and EPUB CFI position parity with Mythos Web.
   - **PDF**: Pure native `android.graphics.pdf.PdfRenderer`.
   - **CBZ**: Pure native `ZipFile` + Coil (LTR/RTL manga & vertical webtoon modes).
   - **TXT**: Pure native Jetpack Compose `LazyColumn` with inline highlights.

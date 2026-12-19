@@ -1,0 +1,239 @@
+package com.mythos.library.feature.reader.engine
+
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+import org.jsoup.parser.Parser
+import java.io.Closeable
+import java.io.File
+import java.net.URLDecoder
+import java.util.zip.ZipFile
+
+/**
+ * Native EPUB 2/3 reader: container.xml -> OPF (manifest, spine, metadata) -> XHTML chapters,
+ * EPUB 3 nav or EPUB 2 NCX for the table of contents. Every spine item (linear or not) becomes a
+ * chapter so chapter indices equal spine indices, matching the web reader's `sectionIndex`.
+ */
+class EpubParser private constructor(private val zip: ZipFile) : Closeable {
+
+    private data class ManifestItem(val id: String, val path: String, val mediaType: String, val properties: String)
+
+    private val entryNames: Map<String, String> by lazy {
+        zip.entries().asSequence().associate { it.name.lowercase() to it.name }
+    }
+
+    override fun close() = zip.close()
+
+    fun read(textEntry: (String) -> String? = ::readText): BookContent {
+        val opfPath = findOpfPath() ?: error("EPUB has no OPF package document")
+        val opf = Jsoup.parse(textEntry(opfPath) ?: error("Missing OPF '$opfPath'"), "", Parser.xmlParser())
+        val opfDir = opfPath.substringBeforeLast('/', "")
+
+        val manifest = LinkedHashMap<String, ManifestItem>()
+        for (item in opf.select("manifest > item, manifest > opf|item")) {
+            val id = item.attr("id")
+            val href = item.attr("href")
+            if (id.isEmpty() || href.isEmpty()) continue
+            manifest[id] = ManifestItem(id, resolvePath(opfDir, href), item.attr("media-type"), item.attr("properties"))
+        }
+        val spineEl = opf.selectFirst("spine") ?: opf.selectFirst("opf|spine")
+        val spineIds = spineEl?.children()?.filter { HtmlBlockParser.localName(it) == "itemref" }?.map { it.attr("idref") }.orEmpty()
+        val spine = spineIds.mapNotNull { manifest[it] }
+        if (spine.isEmpty()) error("EPUB spine is empty")
+        val spineIndexByPath = HashMap<String, Int>().apply { spine.forEachIndexed { i, it -> putIfAbsent(it.path, i) } }
+
+        val title = opf.getElementsByTag("dc:title").firstOrNull()?.text()?.trim()?.ifEmpty { null }
+            ?: opf.getElementsByTag("title").firstOrNull()?.text()?.trim()?.ifEmpty { null }
+
+        val cssCache = HashMap<String, SimpleCss>()
+        val chapters = spine.mapIndexed { index, item ->
+            val markup = textEntry(item.path).orEmpty()
+            val doc = HtmlBlockParser.parseDocument(markup, xhtml = item.mediaType != "text/html")
+            val chapterDir = item.path.substringBeforeLast('/', "")
+            val css = collectCss(doc, chapterDir, textEntry, cssCache)
+            val parser = HtmlBlockParser(
+                resolveLink = { href -> resolveHref(chapterDir, item.path, href, spineIndexByPath) },
+                resolveImage = { src -> if (src.startsWith("data:")) null else resolvePath(chapterDir, src) },
+                css = css,
+                trackPaths = true,
+            )
+            Chapter(index = index, href = item.path, blocks = parser.parse(doc), title = doc.title().ifBlank { null })
+        }
+
+        val toc = runCatching { readNavToc(manifest.values, spineIndexByPath, textEntry) }.getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+            ?: runCatching { readNcxToc(spineEl?.attr("toc"), manifest, spineIndexByPath, textEntry) }.getOrNull()
+            ?: emptyList()
+
+        return BookContent(
+            title = title,
+            format = BookFormat.EPUB,
+            chapters = chapters,
+            toc = toc,
+            resources = ResourceLoader { key -> readBytes(key) },
+        )
+    }
+
+    // ---------------------------------------------------------------- container / zip helpers
+
+    private fun findOpfPath(): String? {
+        val container = readText("META-INF/container.xml")
+        if (container != null) {
+            val doc = Jsoup.parse(container, "", Parser.xmlParser())
+            val path = doc.getElementsByTag("rootfile").firstOrNull { it.attr("media-type").contains("oebps-package") || it.hasAttr("full-path") }
+                ?.attr("full-path")
+            if (!path.isNullOrBlank()) return path
+        }
+        return entryNames.values.firstOrNull { it.endsWith(".opf", ignoreCase = true) }
+    }
+
+    private fun entry(path: String) = zip.getEntry(path) ?: entryNames[path.lowercase()]?.let(zip::getEntry)
+
+    @Synchronized
+    fun readBytes(path: String): ByteArray? {
+        val e = entry(path) ?: return null
+        if (e.size > MAX_ENTRY_BYTES) return null
+        return zip.getInputStream(e).use { it.readBytes() }
+    }
+
+    fun readText(path: String): String? = readBytes(path)?.let(::decodeText)
+
+    private fun collectCss(
+        doc: Document,
+        chapterDir: String,
+        textEntry: (String) -> String?,
+        cache: HashMap<String, SimpleCss>,
+    ): SimpleCss {
+        var css = SimpleCss.EMPTY
+        for (link in doc.getElementsByTag("link")) {
+            if (!link.attr("rel").contains("stylesheet", ignoreCase = true)) continue
+            val path = resolvePath(chapterDir, link.attr("href"))
+            css += cache.getOrPut(path) { SimpleCss.parse(textEntry(path)) }
+        }
+        for (style in doc.getElementsByTag("style")) css += SimpleCss.parse(style.data().ifEmpty { style.html() })
+        return css
+    }
+
+    // ---------------------------------------------------------------- TOC
+
+    private fun readNavToc(
+        manifest: Collection<ManifestItem>,
+        spineIndexByPath: Map<String, Int>,
+        textEntry: (String) -> String?,
+    ): List<TocEntry> {
+        val navItem = manifest.firstOrNull { it.properties.split(' ').contains("nav") } ?: return emptyList()
+        val doc = HtmlBlockParser.parseDocument(textEntry(navItem.path) ?: return emptyList())
+        val navDir = navItem.path.substringBeforeLast('/', "")
+        val navs = doc.getElementsByTag("nav")
+        val tocNav = navs.firstOrNull { it.attr("epub:type").split(' ').contains("toc") || it.attr("role") == "doc-toc" }
+            ?: navs.firstOrNull() ?: return emptyList()
+        val rootList = tocNav.children().firstOrNull { HtmlBlockParser.localName(it) == "ol" || HtmlBlockParser.localName(it) == "ul" }
+            ?: return emptyList()
+        val out = ArrayList<TocEntry>()
+        fun walk(list: Element, depth: Int) {
+            for (li in list.children()) {
+                if (HtmlBlockParser.localName(li) != "li") continue
+                val link = li.children().firstOrNull { HtmlBlockParser.localName(it) == "a" || HtmlBlockParser.localName(it) == "span" }
+                val label = link?.text()?.trim().orEmpty()
+                val target = link?.attr("href")?.takeIf { it.isNotBlank() }?.let { splitTarget(navDir, it, spineIndexByPath) }
+                if (label.isNotEmpty() && target != null) out += TocEntry(label, target.first, target.second, depth)
+                li.children().filter { HtmlBlockParser.localName(it) == "ol" || HtmlBlockParser.localName(it) == "ul" }
+                    .forEach { walk(it, depth + 1) }
+            }
+        }
+        walk(rootList, 0)
+        return out
+    }
+
+    private fun readNcxToc(
+        tocId: String?,
+        manifest: Map<String, ManifestItem>,
+        spineIndexByPath: Map<String, Int>,
+        textEntry: (String) -> String?,
+    ): List<TocEntry> {
+        val ncxItem = tocId?.let(manifest::get)
+            ?: manifest.values.firstOrNull { it.mediaType == "application/x-dtbncx+xml" }
+            ?: return emptyList()
+        val doc = Jsoup.parse(textEntry(ncxItem.path) ?: return emptyList(), "", Parser.xmlParser())
+        val ncxDir = ncxItem.path.substringBeforeLast('/', "")
+        val out = ArrayList<TocEntry>()
+        fun walk(parent: Element, depth: Int) {
+            for (np in parent.children()) {
+                if (HtmlBlockParser.localName(np) != "navpoint") continue
+                val label = np.children().firstOrNull { HtmlBlockParser.localName(it) == "navlabel" }?.text()?.trim().orEmpty()
+                val src = np.children().firstOrNull { HtmlBlockParser.localName(it) == "content" }?.attr("src").orEmpty()
+                val target = src.takeIf { it.isNotBlank() }?.let { splitTarget(ncxDir, it, spineIndexByPath) }
+                if (label.isNotEmpty() && target != null) out += TocEntry(label, target.first, target.second, depth)
+                walk(np, depth + 1)
+            }
+        }
+        val navMap = doc.getElementsByTag("navMap").firstOrNull() ?: doc.getElementsByTag("navmap").firstOrNull() ?: return emptyList()
+        walk(navMap, 0)
+        return out
+    }
+
+    // ---------------------------------------------------------------- links
+
+    private fun splitTarget(baseDir: String, href: String, spineIndexByPath: Map<String, Int>): Pair<Int, String?>? {
+        if (isExternal(href)) return null
+        val path = resolvePath(baseDir, href.substringBefore('#'))
+        val fragment = href.substringAfter('#', "").ifEmpty { null }?.let(::decode)
+        val idx = spineIndexByPath[path] ?: spineIndexByPath.entries.firstOrNull { it.key.equals(path, ignoreCase = true) }?.value ?: return null
+        return idx to fragment
+    }
+
+    private fun resolveHref(chapterDir: String, chapterPath: String, href: String, spineIndexByPath: Map<String, Int>): String? {
+        if (isExternal(href)) {
+            return href.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) || it.startsWith("mailto:", true) }
+        }
+        val target = if (href.startsWith("#")) {
+            val idx = spineIndexByPath[chapterPath] ?: return null
+            idx to decode(href.substring(1)).ifEmpty { null }
+        } else {
+            splitTarget(chapterDir, href, spineIndexByPath) ?: return null
+        }
+        return BookContent.internalLink(target.first, target.second)
+    }
+
+    companion object {
+        private const val MAX_ENTRY_BYTES = 64L * 1024 * 1024
+
+        fun open(file: File): EpubParser = EpubParser(ZipFile(file))
+
+        fun isExternal(href: String): Boolean = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(href)
+
+        private fun decode(s: String): String = runCatching { URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") }.getOrDefault(s)
+
+        /** Resolves [href] relative to [baseDir] inside the zip ("a/b" + "../c.png" -> "a/c.png"). */
+        fun resolvePath(baseDir: String, href: String): String {
+            val clean = decode(href.substringBefore('#').substringBefore('?'))
+            if (clean.startsWith("/")) return normalize(clean.trimStart('/'))
+            return normalize(if (baseDir.isEmpty()) clean else "$baseDir/$clean")
+        }
+
+        private fun normalize(path: String): String {
+            val out = ArrayList<String>()
+            for (part in path.split('/')) {
+                when (part) {
+                    "", "." -> Unit
+                    ".." -> if (out.isNotEmpty()) out.removeAt(out.lastIndex)
+                    else -> out.add(part)
+                }
+            }
+            return out.joinToString("/")
+        }
+
+        /** Decodes XML/HTML bytes honouring a BOM or an XML encoding declaration (UTF-8 default). */
+        fun decodeText(bytes: ByteArray): String {
+            if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
+                return String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+            }
+            if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) return String(bytes, Charsets.UTF_16BE)
+            if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) return String(bytes, Charsets.UTF_16LE)
+            val head = String(bytes, 0, minOf(bytes.size, 200), Charsets.ISO_8859_1)
+            val declared = Regex("encoding=[\"']([A-Za-z0-9._-]+)[\"']").find(head)?.groupValues?.get(1)
+            val charset = declared?.let { runCatching { charset(it) }.getOrNull() } ?: Charsets.UTF_8
+            return String(bytes, charset)
+        }
+    }
+}
