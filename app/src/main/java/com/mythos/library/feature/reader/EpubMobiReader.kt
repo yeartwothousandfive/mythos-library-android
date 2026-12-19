@@ -946,9 +946,7 @@ private fun BookImage(
         key1 = key,
         key2 = content,
     ) {
-        if (value == null) {
-            value = loadBookBitmap(content, key, bitmapCache)
-        }
+        value = bitmapCache.get(key) ?: loadBookBitmap(content, key, bitmapCache)
     }
     val loaded = bitmap
     if (loaded != null) {
