@@ -5,6 +5,7 @@ import com.mythos.library.BuildConfig
 import com.mythos.library.core.crypto.SecureAuthStore
 import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.logging.LogLevel
+import com.mythos.library.core.logging.LogRedactor
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -139,7 +140,14 @@ class MythosApiInterceptor(
 
         val request = reqBuilder.build()
         val isIdempotentGet = request.method.equals("GET", ignoreCase = true)
-        val displayTarget = "${request.method} ${targetUrl.encodedPath}"
+        val rawPathWithQuery = buildString {
+            append(targetUrl.encodedPath)
+            targetUrl.encodedQuery?.takeIf { it.isNotBlank() }?.let { q ->
+                append('?')
+                append(q)
+            }
+        }
+        val displayTarget = "${request.method} ${LogRedactor.sanitizeUrl(rawPathWithQuery)}"
         val isCoverFetch = targetUrl.encodedPath.contains("/cover", ignoreCase = true)
         val startedAtMs = System.currentTimeMillis()
 
@@ -192,10 +200,25 @@ class MythosApiInterceptor(
                     isCoverFetch -> LogLevel.DEBUG
                     else -> LogLevel.INFO
                 }
+                val contentLength = response.body?.contentLength() ?: -1L
+                val sizePart = if (contentLength >= 0L) ", ${contentLength}B" else ""
+                val errorSnippet = if (response.code >= 400) {
+                    runCatching {
+                        response.peekBody(512L).string()
+                            .replace(Regex("\\s+"), " ")
+                            .trim()
+                            .take(300)
+                    }.getOrNull()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { " body=${LogRedactor.redact(it)}" }
+                        .orEmpty()
+                } else {
+                    ""
+                }
                 logCallback?.invoke(
                     responseLevel,
                     "HTTP",
-                    "$displayTarget -> HTTP ${response.code} (${elapsedMs}ms)",
+                    "$displayTarget -> HTTP ${response.code} (${elapsedMs}ms$sizePart)$errorSnippet",
                 )
                 return response
             }
@@ -229,6 +252,7 @@ object NetworkModule {
         isLenient = true
         explicitNulls = false
         encodeDefaults = true
+        coerceInputValues = true
     }
 
     @Provides
@@ -277,7 +301,22 @@ object NetworkModule {
                 val response = chain.proceed(request)
                 val elapsedMs = System.currentTimeMillis() - startedAtMs
                 val level = if (response.isSuccessful) LogLevel.INFO else LogLevel.ERROR
-                appLogger.log(level, "Storage", "$target -> HTTP ${response.code} (${elapsedMs}ms)")
+                val contentLength = response.body?.contentLength() ?: -1L
+                val sizePart = if (contentLength >= 0L) ", ${contentLength}B" else ""
+                val errorSnippet = if (!response.isSuccessful) {
+                    runCatching {
+                        response.peekBody(512L).string()
+                            .replace(Regex("\\s+"), " ")
+                            .trim()
+                            .take(300)
+                    }.getOrNull()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { " body=${LogRedactor.redact(it)}" }
+                        .orEmpty()
+                } else {
+                    ""
+                }
+                appLogger.log(level, "Storage", "$target -> HTTP ${response.code} (${elapsedMs}ms$sizePart)$errorSnippet")
                 response
             } catch (ioe: IOException) {
                 val elapsedMs = System.currentTimeMillis() - startedAtMs

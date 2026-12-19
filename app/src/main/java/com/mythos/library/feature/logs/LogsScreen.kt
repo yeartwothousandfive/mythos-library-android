@@ -90,7 +90,17 @@ class LogsViewModel @Inject constructor(
 
     val entries: StateFlow<List<LogEntry>> = appLogger.entries
 
-    fun diagnosticHeader(serverUrl: String): String = appLogger.buildDiagnosticHeader(serverUrl)
+    fun diagnosticHeader(
+        serverUrl: String,
+        levelFilter: LogLevel?,
+        shownEntries: Int,
+        totalEntries: Int,
+    ): String = appLogger.buildDiagnosticHeader(
+        serverUrl = serverUrl,
+        levelFilter = levelFilter,
+        shownEntries = shownEntries,
+        totalEntries = totalEntries,
+    )
 
     fun formatReport(levelFilter: LogLevel?, serverUrl: String): String =
         appLogger.formatReport(levelFilter = levelFilter, serverUrl = serverUrl)
@@ -135,7 +145,14 @@ fun LogsScreen(
             allEntries.filter { it.level == selectedLevel }
         }
     }
-    val diagnosticHeader = remember(serverUrl) { viewModel.diagnosticHeader(serverUrl) }
+    val diagnosticHeader = remember(serverUrl, selectedLevel, filteredEntries.size, allEntries.size) {
+        viewModel.diagnosticHeader(
+            serverUrl = serverUrl,
+            levelFilter = selectedLevel,
+            shownEntries = filteredEntries.size,
+            totalEntries = allEntries.size,
+        )
+    }
 
     val verticalScrollState = rememberScrollState()
     val horizontalScrollState = rememberScrollState()
@@ -165,7 +182,7 @@ fun LogsScreen(
     }
 
     val saveLogLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/plain"),
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream"),
     ) { uri: Uri? ->
         if (uri != null) {
             val report = viewModel.formatReport(selectedLevel, serverUrl)

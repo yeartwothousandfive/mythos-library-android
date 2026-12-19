@@ -1,4 +1,8 @@
-# Keep Kotlinx Serialization generated serializers & DTOs
+# Keep source file names, line numbers, and app class names for actionable release logs
+-keepattributes SourceFile,LineNumberTable
+-keepnames class com.mythos.library.**
+
+# Keep Kotlinx Serialization generated & custom serializers and DTOs
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** {
@@ -8,6 +12,7 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 -keep,includedescriptorclasses class com.mythos.library.core.network.**$$serializer { *; }
+-keep class com.mythos.library.core.network.*Serializer { *; }
 -keepclassmembers class com.mythos.library.core.network.** {
     *** Companion;
 }

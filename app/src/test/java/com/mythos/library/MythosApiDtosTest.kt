@@ -3,9 +3,11 @@ package com.mythos.library
 import com.mythos.library.core.network.FileSourceResponseDto
 import com.mythos.library.core.network.SaveProgressResponseDto
 import com.mythos.library.core.network.SyncResponseDto
+import com.mythos.library.core.network.UploadInitResponseDto
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -15,6 +17,7 @@ class MythosApiDtosTest {
         ignoreUnknownKeys = true
         isLenient = true
         explicitNulls = false
+        coerceInputValues = true
     }
 
     @Test
@@ -108,5 +111,106 @@ class MythosApiDtosTest {
         assertTrue(parsed.ok)
         assertFalse(parsed.requiresAuth)
         assertEquals("epub", parsed.format)
+    }
+
+    @Test
+    fun deserializesPhpEmptyArraysAndMySqlQuirksInSyncPayload() {
+        val raw = """
+            {
+              "ok": 1,
+              "full_sync": 0,
+              "server_time_utc": "2026-12-19T17:03:48Z",
+              "existing_book_ids": [210002, 210003],
+              "books": [
+                {
+                  "id": 210002,
+                  "title": "Book With Empty PHP Progress Array",
+                  "series_volume": "",
+                  "personal_rating": "",
+                  "reading_status": null,
+                  "has_cover": 1,
+                  "cover_url": "/api/v1/books/210002/cover",
+                  "authors": { "0": "Author One", "2": { "name": "Author Two" } },
+                  "progress_by_format": []
+                },
+                {
+                  "id": 210003,
+                  "title": "Book With Encoded Position And Nulls",
+                  "has_cover": 0,
+                  "progress_by_format": {
+                    "pdf": {
+                      "book_file_id": 99,
+                      "format": "pdf",
+                      "position": "{\"page\":5,\"zoom\":1.0}",
+                      "progress_percent": "25.5",
+                      "updated_at": null
+                    },
+                    "epub": {
+                      "format": "epub",
+                      "position": [],
+                      "progress_percent": ""
+                    }
+                  }
+                }
+              ],
+              "annotations": [],
+              "reader_preferences": [],
+              "storage": []
+            }
+        """.trimIndent()
+
+        val parsed = json.decodeFromString<SyncResponseDto>(raw)
+        assertTrue(parsed.ok)
+        assertFalse(parsed.fullSync)
+        assertEquals(2, parsed.books.size)
+
+        val first = parsed.books[0]
+        assertEquals(210002L, first.id)
+        assertTrue(first.hasCover)
+        assertNull(first.seriesVolume)
+        assertNull(first.personalRating)
+        assertEquals("not_started", first.readingStatus)
+        assertTrue(first.progressByFormat.isEmpty())
+        assertEquals(2, first.authors.size)
+
+        val second = parsed.books[1]
+        assertFalse(second.hasCover)
+        assertEquals(25.5, second.progressByFormat["pdf"]?.progressPercent)
+        assertEquals("5", second.progressByFormat["pdf"]?.position?.get("page")?.toString())
+        assertEquals("", second.progressByFormat["pdf"]?.updatedAt)
+        assertNull(second.progressByFormat["epub"]?.position)
+        assertNull(second.progressByFormat["epub"]?.progressPercent)
+
+        assertNull(parsed.readerPreferences)
+        assertTrue(parsed.annotations.bookmarks.isEmpty())
+        assertEquals(0L, parsed.storage.usedBytes)
+    }
+
+    @Test
+    fun deserializesUploadInitAndConflictResponsesWithEmptyPhpArrays() {
+        val uploadInitRaw = """
+            {
+              "ok": 1,
+              "upload_id": "up_123",
+              "upload_url": "/api/v1/uploads/up_123",
+              "requires_auth": 1,
+              "headers": []
+            }
+        """.trimIndent()
+        val uploadInit = json.decodeFromString<UploadInitResponseDto>(uploadInitRaw)
+        assertTrue(uploadInit.ok)
+        assertTrue(uploadInit.requiresAuth)
+        assertTrue(uploadInit.headers.isEmpty())
+
+        val progressRespRaw = """
+            {
+              "ok": false,
+              "conflict": false,
+              "server_progress": []
+            }
+        """.trimIndent()
+        val progressResp = json.decodeFromString<SaveProgressResponseDto>(progressRespRaw)
+        assertFalse(progressResp.ok)
+        assertNull(progressResp.serverProgress)
     }
 }

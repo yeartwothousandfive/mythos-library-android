@@ -20,7 +20,7 @@ data class MobileLoginRequestDto(
 
 @Serializable
 data class MobileLoginResponseDto(
-    val ok: Boolean = false,
+    @Serializable(with = FlexibleBooleanSerializer::class) val ok: Boolean = false,
     val error: String? = null,
     val reason: String? = null,
     @SerialName("attempts_until_lock") val attemptsUntilLock: Int? = null,
@@ -37,7 +37,7 @@ data class MobileLoginResponseDto(
 
 @Serializable
 data class AuthMeResponseDto(
-    val ok: Boolean = false,
+    @Serializable(with = FlexibleBooleanSerializer::class) val ok: Boolean = false,
     @SerialName("api_version") val apiVersion: String = "1.0",
     @SerialName("server_time_utc") val serverTimeUtc: String = "",
     @SerialName("book_count") val bookCount: Int = 0,
@@ -49,23 +49,23 @@ data class AuthMeResponseDto(
 
 @Serializable
 data class SimpleOkResponseDto(
-    val ok: Boolean = false,
+    @Serializable(with = FlexibleBooleanSerializer::class) val ok: Boolean = false,
     val error: String? = null,
 )
 
 @Serializable
 data class SyncResponseDto(
-    val ok: Boolean = false,
-    @SerialName("full_sync") val fullSync: Boolean = true,
+    @Serializable(with = FlexibleBooleanSerializer::class) val ok: Boolean = false,
+    @SerialName("full_sync") @Serializable(with = FlexibleBooleanSerializer::class) val fullSync: Boolean = true,
     @SerialName("server_time_utc") val serverTimeUtc: String = "",
     @SerialName("existing_book_ids") val existingBookIds: List<Long> = emptyList(),
     val books: List<BookDetailDto> = emptyList(),
-    val annotations: SyncAnnotationsDto = SyncAnnotationsDto(),
+    @Serializable(with = PhpSyncAnnotationsSerializer::class) val annotations: SyncAnnotationsDto = SyncAnnotationsDto(),
     val collections: List<CollectionDto> = emptyList(),
     val series: List<SeriesDto> = emptyList(),
     @SerialName("smart_shelves") val smartShelves: List<SmartShelfDto> = emptyList(),
-    @SerialName("reader_preferences") val readerPreferences: JsonObject? = null,
-    val storage: StorageSummaryDto = StorageSummaryDto(),
+    @SerialName("reader_preferences") @Serializable(with = PhpNullableJsonObjectSerializer::class) val readerPreferences: JsonObject? = null,
+    @Serializable(with = PhpStorageSummarySerializer::class) val storage: StorageSummaryDto = StorageSummaryDto(),
 )
 
 @Serializable
@@ -85,50 +85,50 @@ data class SyncAnnotationsDto(
 @Serializable
 data class BookDetailDto(
     val id: Long,
-    val title: String,
+    val title: String = "",
     val subtitle: String? = null,
     @SerialName("series_id") val seriesId: Long? = null,
     @SerialName("series_name") val seriesName: String? = null,
-    @SerialName("series_volume") val seriesVolume: Double? = null,
+    @SerialName("series_volume") @Serializable(with = FlexibleNullableDoubleSerializer::class) val seriesVolume: Double? = null,
     val description: String? = null,
     val publisher: String? = null,
     @SerialName("publication_date") val publicationDate: String? = null,
     val language: String? = null,
     val isbn: String? = null,
-    @SerialName("has_cover") val hasCover: Boolean = false,
+    @SerialName("has_cover") @Serializable(with = FlexibleBooleanSerializer::class) val hasCover: Boolean = false,
     @SerialName("cover_url") val coverUrl: String? = null,
-    @SerialName("personal_rating") val personalRating: Int? = null,
+    @SerialName("personal_rating") @Serializable(with = FlexibleNullableIntSerializer::class) val personalRating: Int? = null,
     @SerialName("reading_status") val readingStatus: String = "not_started",
     @SerialName("is_favorite") val isFavorite: JsonElement? = null,
     @SerialName("last_opened_at") val lastOpenedAt: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
-    val authors: List<JsonElement> = emptyList(),
-    val genres: List<JsonElement> = emptyList(),
-    val tags: List<JsonElement> = emptyList(),
+    @Serializable(with = FlexibleJsonElementListSerializer::class) val authors: List<JsonElement> = emptyList(),
+    @Serializable(with = FlexibleJsonElementListSerializer::class) val genres: List<JsonElement> = emptyList(),
+    @Serializable(with = FlexibleJsonElementListSerializer::class) val tags: List<JsonElement> = emptyList(),
     val files: List<BookFileDto> = emptyList(),
-    @SerialName("progress_by_format") val progressByFormat: Map<String, ReadingProgressDto> = emptyMap(),
+    @SerialName("progress_by_format") @Serializable(with = ProgressByFormatMapSerializer::class) val progressByFormat: Map<String, ReadingProgressDto> = emptyMap(),
 )
 
 @Serializable
 data class BookFileDto(
     val id: Long,
     @SerialName("book_id") val bookId: Long? = null,
-    val format: String,
-    @SerialName("original_filename") val originalFilename: String,
-    @SerialName("mime_type") val mimeType: String,
-    @SerialName("file_size_bytes") val fileSizeBytes: Long,
-    @SerialName("sha256_checksum") val sha256Checksum: String,
+    val format: String = "",
+    @SerialName("original_filename") val originalFilename: String = "",
+    @SerialName("mime_type") val mimeType: String = "application/octet-stream",
+    @SerialName("file_size_bytes") val fileSizeBytes: Long = 0L,
+    @SerialName("sha256_checksum") val sha256Checksum: String = "",
     @SerialName("is_primary") val isPrimary: JsonElement? = null,
 )
 
 @Serializable
 data class ReadingProgressDto(
     @SerialName("book_file_id") val bookFileId: Long? = null,
-    val format: String,
-    val position: JsonObject? = null,
+    val format: String = "",
+    @Serializable(with = PhpNullableJsonObjectSerializer::class) val position: JsonObject? = null,
     @SerialName("location_label") val locationLabel: String? = null,
-    @SerialName("progress_percent") val progressPercent: Double? = null,
+    @SerialName("progress_percent") @Serializable(with = FlexibleNullableDoubleSerializer::class) val progressPercent: Double? = null,
     @SerialName("updated_at") val updatedAt: String = "",
 )
 
@@ -145,18 +145,18 @@ data class SaveProgressRequestDto(
 
 @Serializable
 data class SaveProgressResponseDto(
-    val ok: Boolean = false,
-    val conflict: Boolean = false,
+    @Serializable(with = FlexibleBooleanSerializer::class) val ok: Boolean = false,
+    @Serializable(with = FlexibleBooleanSerializer::class) val conflict: Boolean = false,
     @SerialName("updated_at") val updatedAt: String? = null,
-    @SerialName("server_progress") val serverProgress: ReadingProgressDto? = null,
+    @SerialName("server_progress") @Serializable(with = PhpNullableReadingProgressSerializer::class) val serverProgress: ReadingProgressDto? = null,
     val error: String? = null,
 )
 
 @Serializable
 data class FileSourceResponseDto(
-    val ok: Boolean = false,
+    @Serializable(with = FlexibleBooleanSerializer::class) val ok: Boolean = false,
     val url: String = "",
-    @SerialName("requires_auth") val requiresAuth: Boolean = false,
+    @SerialName("requires_auth") @Serializable(with = FlexibleBooleanSerializer::class) val requiresAuth: Boolean = false,
     val size: Long = 0L,
     val format: String = "",
     val filename: String = "",
@@ -177,7 +177,7 @@ data class AnnotationItemDto(
     @SerialName("selected_text") val selectedText: String? = null,
     val color: String? = null,
     val note: String? = null,
-    val position: JsonObject? = null,
+    @Serializable(with = PhpNullableJsonObjectSerializer::class) val position: JsonObject? = null,
     @SerialName("location_label") val locationLabel: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
@@ -186,7 +186,7 @@ data class AnnotationItemDto(
 @Serializable
 data class CollectionDto(
     val id: Long,
-    val name: String,
+    val name: String = "",
     val description: String? = null,
     @SerialName("book_count") val bookCount: Int = 0,
 )
@@ -194,7 +194,7 @@ data class CollectionDto(
 @Serializable
 data class SeriesDto(
     val id: Long,
-    val name: String,
+    val name: String = "",
     val description: String? = null,
     @SerialName("book_count") val bookCount: Int = 0,
 )
@@ -202,7 +202,7 @@ data class SeriesDto(
 @Serializable
 data class SmartShelfDto(
     val id: Long,
-    val name: String,
+    val name: String = "",
     val description: String? = null,
     @SerialName("book_count") val bookCount: Int = 0,
 )
@@ -217,12 +217,12 @@ data class UploadInitRequestDto(
 
 @Serializable
 data class UploadInitResponseDto(
-    val ok: Boolean = false,
+    @Serializable(with = FlexibleBooleanSerializer::class) val ok: Boolean = false,
     @SerialName("upload_id") val uploadId: String = "",
     @SerialName("upload_url") val uploadUrl: String = "",
-    @SerialName("requires_auth") val requiresAuth: Boolean = false,
+    @SerialName("requires_auth") @Serializable(with = FlexibleBooleanSerializer::class) val requiresAuth: Boolean = false,
     val method: String = "PUT",
-    val headers: Map<String, String> = emptyMap(),
+    @Serializable(with = PhpStringMapSerializer::class) val headers: Map<String, String> = emptyMap(),
     val format: String = "",
     val error: String? = null,
 )
@@ -237,11 +237,11 @@ data class UploadCompleteRequestDto(
 
 @Serializable
 data class UploadCompleteResponseDto(
-    val ok: Boolean = false,
+    @Serializable(with = FlexibleBooleanSerializer::class) val ok: Boolean = false,
     @SerialName("book_id") val bookId: Long? = null,
     val title: String? = null,
     val format: String? = null,
-    @SerialName("has_cover") val hasCover: Boolean = false,
+    @SerialName("has_cover") @Serializable(with = FlexibleBooleanSerializer::class) val hasCover: Boolean = false,
     val error: String? = null,
 )
 
@@ -261,7 +261,7 @@ data class CreateBookmarkRequestDto(
 
 @Serializable
 data class CreateBookmarkResponseDto(
-    val ok: Boolean = false,
-    val bookmark: AnnotationItemDto? = null,
+    @Serializable(with = FlexibleBooleanSerializer::class) val ok: Boolean = false,
+    @Serializable(with = PhpNullableAnnotationItemSerializer::class) val bookmark: AnnotationItemDto? = null,
     val error: String? = null,
 )

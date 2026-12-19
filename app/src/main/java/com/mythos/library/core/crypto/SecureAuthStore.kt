@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.mythos.library.core.logging.AppLogger
+import com.mythos.library.core.logging.LogRedactor
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -36,6 +38,7 @@ data class AuthSession(
 class SecureAuthStore @Inject constructor(
     @ApplicationContext private val context: Context,
     private val crypto: KeystoreCrypto,
+    private val logger: AppLogger,
 ) {
     @Volatile
     private var cachedServerUrl: String = ""
@@ -73,6 +76,7 @@ class SecureAuthStore @Inject constructor(
         context.authDataStore.edit { prefs ->
             prefs[KEY_SERVER_URL_ENC] = crypto.encrypt(normalized)
         }
+        logger.i("Auth", "Saved server URL ${LogRedactor.formatHostOnly(normalized)}")
         return normalized
     }
 
@@ -94,6 +98,7 @@ class SecureAuthStore @Inject constructor(
             prefs[KEY_DEVICE_NAME] = deviceName
             prefs[KEY_EXPIRES_AT] = expiresAt
         }
+        logger.i("Auth", "Saved encrypted credentials for ${LogRedactor.formatHostOnly(normalized)} (tokenId=$tokenId)")
     }
 
     suspend fun updateLastSyncUtc(utcIso: String) {
@@ -121,12 +126,14 @@ class SecureAuthStore @Inject constructor(
             prefs.remove(KEY_TOKEN_ID)
             prefs.remove(KEY_EXPIRES_AT)
         }
+        logger.i("Auth", "Cleared stored session token")
     }
 
     suspend fun clearAll() {
         cachedServerUrl = ""
         cachedBearerToken = ""
         context.authDataStore.edit { it.clear() }
+        logger.i("Auth", "Cleared all stored auth preferences")
     }
 
     companion object {

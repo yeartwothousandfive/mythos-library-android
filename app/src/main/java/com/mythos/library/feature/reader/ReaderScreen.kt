@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mythos.library.core.logging.LogLevel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -150,6 +151,7 @@ fun ReaderScreen(
                         onRelocate = viewModel::onPositionChanged,
                         onCenterTap = { showChrome = !showChrome },
                         onJumpConsumed = viewModel::consumeJumpPosition,
+                        onLog = viewModel::logEngineEvent,
                     )
                     "pdf" -> PdfBookReaderView(
                         localFile = localFile,
@@ -159,6 +161,7 @@ fun ReaderScreen(
                         onRelocate = viewModel::onPositionChanged,
                         onCenterTap = { showChrome = !showChrome },
                         onJumpConsumed = viewModel::consumeJumpPosition,
+                        onLog = viewModel::logEngineEvent,
                     )
                     "cbz" -> CbzBookReaderView(
                         localFile = localFile,
@@ -169,6 +172,7 @@ fun ReaderScreen(
                         onRelocate = viewModel::onPositionChanged,
                         onCenterTap = { showChrome = !showChrome },
                         onJumpConsumed = viewModel::consumeJumpPosition,
+                        onLog = viewModel::logEngineEvent,
                     )
                     "txt" -> TxtBookReaderView(
                         localFile = localFile,
@@ -179,6 +183,7 @@ fun ReaderScreen(
                         onRelocate = viewModel::onPositionChanged,
                         onCenterTap = { showChrome = !showChrome },
                         onJumpConsumed = viewModel::consumeJumpPosition,
+                        onLog = viewModel::logEngineEvent,
                     )
                     else -> {
                         Column(
@@ -199,7 +204,12 @@ fun ReaderScreen(
                                         context.startActivity(
                                             viewModel.transferManager.buildExternalOpenIntent(localFile, file.mimeType),
                                         )
-                                    }.onFailure {
+                                    }.onFailure { err ->
+                                        viewModel.logEngineEvent(
+                                            LogLevel.WARN,
+                                            "No external app available for .${file.format}: ${err.localizedMessage ?: err.javaClass.simpleName}",
+                                            null,
+                                        )
                                         Toast.makeText(context, "No external app available for .${file.format}", Toast.LENGTH_SHORT).show()
                                     }
                                 },

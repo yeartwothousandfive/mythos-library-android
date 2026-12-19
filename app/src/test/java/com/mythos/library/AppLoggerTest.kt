@@ -12,18 +12,23 @@ import java.time.Instant
 class AppLoggerTest {
 
     @Test
-    fun redactorMasksBearerTokensPinsAndPresignedUrls() {
-        val raw = """Authorization: Bearer mythos_m1_supersecret12345 {"pin":"123456","token":"abc_xyz"} https://r2.example.com/file.epub?X-Amz-Signature=deadbeef&X-Amz-Credential=key123&safe=1"""
+    fun redactorMasksBearerTokensPinsCookiesAndPresignedUrls() {
+        val raw = """Authorization: Bearer mythos_m1_supersecret12345 {"pin":"123456","token":"abc_xyz","access_token":"tok_999"} Cookie: session=secret_cookie
+https://r2.example.com/file.epub?X-Amz-Signature=deadbeef&X-Amz-Credential=key123&safe=1"""
         val redacted = LogRedactor.redact(raw)
 
         assertFalse(redacted.contains("supersecret12345"))
         assertFalse(redacted.contains("123456"))
         assertFalse(redacted.contains("abc_xyz"))
+        assertFalse(redacted.contains("tok_999"))
+        assertFalse(redacted.contains("secret_cookie"))
         assertFalse(redacted.contains("deadbeef"))
         assertFalse(redacted.contains("key123"))
         assertTrue(redacted.contains("Bearer [REDACTED]"))
         assertTrue(redacted.contains("\"pin\":\"[REDACTED]\""))
         assertTrue(redacted.contains("\"token\":\"[REDACTED]\""))
+        assertTrue(redacted.contains("\"access_token\":\"[REDACTED]\""))
+        assertTrue(redacted.contains("Cookie: [REDACTED]"))
         assertTrue(redacted.contains("X-Amz-Signature=[REDACTED]"))
         assertTrue(redacted.contains("safe=1"))
     }
@@ -68,5 +73,18 @@ class AppLoggerTest {
 
         reloaded.clear()
         assertTrue(reloaded.entries.value.isEmpty())
+    }
+
+    @Test
+    fun capturesFullMultiCauseStackTracesWithoutEarlyTruncation() {
+        val buffer = AppLogBuffer(maxEntries = 10)
+        val rootCause = IllegalArgumentException("root failure detail")
+        val wrapped = IllegalStateException("outer failure", rootCause)
+
+        val entry = buffer.append(LogLevel.ERROR, "Sync", "Sync failed", throwable = wrapped)
+        val lines = entry.message.lines()
+        assertTrue("Expected full stack trace (>14 lines), got ${lines.size}", lines.size > 14)
+        assertTrue(entry.message.contains("Caused by: java.lang.IllegalArgumentException: root failure detail"))
+        assertFalse(entry.message.contains("more lines)"))
     }
 }

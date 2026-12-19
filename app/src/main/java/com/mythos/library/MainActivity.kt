@@ -19,6 +19,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mythos.library.core.crypto.AuthSession
 import com.mythos.library.core.crypto.SecureAuthStore
+import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.network.ServerStatusTracker
 import com.mythos.library.core.ui.theme.MythosTheme
 import com.mythos.library.feature.auth.AuthScreen
@@ -38,6 +39,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var statusTracker: ServerStatusTracker
 
+    @Inject
+    lateinit var appLogger: AppLogger
+
     private var sharedUris by mutableStateOf<List<Uri>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,6 +59,7 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(Unit) {
                 statusTracker.sessionRevoked.collectLatest {
+                    appLogger.w("Auth", "Session revoked signal received — closing reader and clearing token")
                     readerBookId = null
                     readerFileId = null
                     authStore.clearTokenOnly()
@@ -137,6 +142,7 @@ class MainActivity : ComponentActivity() {
             else -> emptyList()
         }
         if (extracted.isNotEmpty()) {
+            appLogger.i("Share", "Captured ${extracted.size} incoming shared file(s) via ${intent.action}")
             sharedUris = extracted
         }
     }

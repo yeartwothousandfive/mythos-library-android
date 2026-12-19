@@ -58,16 +58,18 @@ class SyncManager @Inject constructor(
     val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
 
     suspend fun syncNow(forceFull: Boolean = false): Result<Unit> {
-        if (!authStore.currentSession().isAuthenticated) {
+        val session = authStore.currentSession()
+        if (!session.isAuthenticated) {
+            logger.w("Sync", "Sync skipped: not authenticated")
             return Result.failure(IllegalStateException("Not authenticated"))
         }
 
+        val since = if (forceFull) null else session.lastSyncUtc
         _syncState.value = _syncState.value.copy(isSyncing = true, lastError = null)
-        logger.i("Sync", "Starting sync (forceFull=$forceFull)")
+        logger.i("Sync", "Starting sync (forceFull=$forceFull, since=${since ?: "none"})")
         return runCatching {
             drainOutbox()
 
-            val since = if (forceFull) null else authStore.currentSession().lastSyncUtc
             val response = api.sync(since)
             if (!response.isSuccessful) {
                 error("Sync failed (HTTP ${response.code()})")
@@ -121,7 +123,10 @@ class SyncManager @Inject constructor(
             )
             logger.i(
                 "Sync",
-                "Sync complete (fullSync=${payload.fullSync}, books=${bookEntities.size}, totalIds=${payload.existingBookIds.size}, annotations=${annotations.size})",
+                "Sync complete (fullSync=${payload.fullSync}, books=${bookEntities.size}, files=${fileEntities.size}, " +
+                    "progress=${progressEntities.size}, totalIds=${payload.existingBookIds.size}, " +
+                    "annotations=${annotations.size}, collections=${payload.collections.size}, " +
+                    "series=${payload.series.size}, shelves=${payload.smartShelves.size})",
             )
         }.onFailure { err ->
             logger.e("Sync", "Sync failed: ${err.localizedMessage ?: err.javaClass.simpleName}", err)
@@ -140,6 +145,7 @@ class SyncManager @Inject constructor(
                 payloadJson = payloadJson,
             ),
         )
+        logger.d("Sync", "Queued outbox mutation (type=$mutationType, entityId=$entityId)")
         scheduleBackgroundOutboxFlush()
     }
 
@@ -157,41 +163,72 @@ class SyncManager @Inject constructor(
 
     suspend fun drainOutbox(): Boolean {
         val pending = dao.listPendingMutations()
+        if (pending.isEmpty()) return true
+
+        logger.i("Sync", "Draining ${pending.size} pending outbox mutation(s)")
         var allSucceeded = true
+        var succeededCount = 0
 
         for (item in pending) {
+            var failureReason: String? = null
+            var failureThrowable: Throwable? = null
+
             val handled = runCatching {
                 when (item.mutationType) {
-                    MUTATION_FAVORITE -> api.toggleFavorite(item.entityId).isSuccessful
+                    MUTATION_FAVORITE -> {
+                        val res = api.toggleFavorite(item.entityId)
+                        if (!res.isSuccessful) failureReason = "HTTP ${res.code()}"
+                        res.isSuccessful
+                    }
                     MUTATION_STATUS -> {
                         val p = json.decodeFromString<StatusMutationPayload>(item.payloadJson)
-                        api.updateStatus(item.entityId, mapOf("reading_status" to p.status)).isSuccessful
+                        val res = api.updateStatus(item.entityId, mapOf("reading_status" to p.status))
+                        if (!res.isSuccessful) failureReason = "HTTP ${res.code()}"
+                        res.isSuccessful
                     }
                     MUTATION_RATING -> {
                         val p = json.decodeFromString<RatingMutationPayload>(item.payloadJson)
-                        api.updateRating(item.entityId, mapOf("rating" to p.rating)).isSuccessful
+                        val res = api.updateRating(item.entityId, mapOf("rating" to p.rating))
+                        if (!res.isSuccessful) failureReason = "HTTP ${res.code()}"
+                        res.isSuccessful
                     }
                     MUTATION_BOOK_DELETE -> {
                         val res = api.deleteBook(item.entityId)
-                        res.isSuccessful || res.code() == 404
+                        val ok = res.isSuccessful || res.code() == 404
+                        if (!ok) failureReason = "HTTP ${res.code()}"
+                        ok
                     }
                     MUTATION_PROGRESS -> {
                         val req = json.decodeFromString<SaveProgressRequestDto>(item.payloadJson)
                         val res = api.saveProgress(item.entityId, req)
                         // Drop on success or 409 (conflict handled interactively in reader)
-                        res.isSuccessful || res.code() == 409
+                        val ok = res.isSuccessful || res.code() == 409
+                        if (!ok) failureReason = "HTTP ${res.code()}"
+                        ok
                     }
-                    else -> true
+                    else -> {
+                        logger.w("Sync", "Dropping unknown outbox mutation type '${item.mutationType}' (id=${item.id})")
+                        true
+                    }
                 }
+            }.onFailure { err ->
+                failureThrowable = err
+                failureReason = err.localizedMessage ?: err.javaClass.simpleName
             }.getOrDefault(false)
 
             if (handled) {
                 dao.deleteMutation(item.id)
+                succeededCount++
             } else {
-                logger.w("Sync", "Outbox mutation failed (type=${item.mutationType}, entityId=${item.entityId})")
+                logger.w(
+                    "Sync",
+                    "Outbox mutation failed (type=${item.mutationType}, entityId=${item.entityId}, reason=${failureReason ?: "unknown"})",
+                    failureThrowable,
+                )
                 allSucceeded = false
             }
         }
+        logger.i("Sync", "Outbox drain finished ($succeededCount/${pending.size} succeeded)")
         return allSucceeded
     }
 
@@ -227,10 +264,15 @@ class SyncOutboxWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted params: WorkerParameters,
     private val syncManager: SyncManager,
+    private val logger: AppLogger,
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        logger.d("Sync", "SyncOutboxWorker started (attempt=${runAttemptCount + 1})")
         val ok = syncManager.drainOutbox()
+        if (!ok) {
+            logger.w("Sync", "SyncOutboxWorker scheduling retry")
+        }
         return if (ok) Result.success() else Result.retry()
     }
 }

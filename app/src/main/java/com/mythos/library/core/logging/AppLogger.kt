@@ -50,9 +50,11 @@ object LogRedactor {
     private val BEARER_REGEX = Regex("(?i)(Bearer\\s+)[A-Za-z0-9._~+/=-]+")
     private val MYTHOS_TOKEN_REGEX = Regex("mythos_m\\d+_[A-Za-z0-9._-]+")
     private val JSON_SECRET_REGEX =
-        Regex("(?i)(\"(?:pin|token|password|authorization|secret)\"\\s*:\\s*\")[^\"]*(\")")
+        Regex("(?i)(\"(?:pin|token|password|authorization|secret|api_key|access_token|refresh_token)\"\\s*:\\s*\")[^\"]*(\")")
     private val QUERY_SECRET_REGEX =
-        Regex("(?i)([?&](?:X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token|Signature|token|access_token|auth)=)[^&\\s]+")
+        Regex("(?i)([?&](?:X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token|Signature|token|access_token|auth|key)=)[^&\\s]+")
+    private val COOKIE_HEADER_REGEX =
+        Regex("(?i)((?:Set-)?Cookie\\s*:\\s*)[^\\r\\n]+")
 
     fun redact(input: String): String {
         if (input.isEmpty()) return input
@@ -61,6 +63,7 @@ object LogRedactor {
             .replace(MYTHOS_TOKEN_REGEX, "[REDACTED_TOKEN]")
             .replace(JSON_SECRET_REGEX) { "${it.groupValues[1]}[REDACTED]${it.groupValues[2]}" }
             .replace(QUERY_SECRET_REGEX) { "${it.groupValues[1]}[REDACTED]" }
+            .replace(COOKIE_HEADER_REGEX) { "${it.groupValues[1]}[REDACTED]" }
     }
 
     fun sanitizeUrl(rawUrl: String): String {
@@ -166,8 +169,8 @@ class AppLogBuffer(
     }
 
     companion object {
-        const val DEFAULT_MAX_ENTRIES = 500
-        private const val MAX_STACK_LINES = 14
+        const val DEFAULT_MAX_ENTRIES = 1000
+        private const val MAX_STACK_LINES = 250
 
         val TIMESTAMP_FMT: DateTimeFormatter =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
@@ -234,7 +237,7 @@ class AppLogger @Inject constructor(
     fun log(level: LogLevel, tag: String, message: String, throwable: Throwable? = null) {
         val entry = buffer.append(level, tag, message, throwable)
         persistEntry(entry)
-        if (BuildConfig.DEBUG) {
+        if (BuildConfig.DEBUG || level == LogLevel.WARN || level == LogLevel.ERROR) {
             runCatching {
                 val logTag = "Mythos/${entry.tag}".take(23)
                 when (level) {
@@ -256,18 +259,27 @@ class AppLogger @Inject constructor(
         }
     }
 
-    fun buildDiagnosticHeader(serverUrl: String? = null): String {
+    fun buildDiagnosticHeader(
+        serverUrl: String? = null,
+        levelFilter: LogLevel? = null,
+        shownEntries: Int? = null,
+        totalEntries: Int? = null,
+    ): String {
         val device = listOfNotNull(Build.MANUFACTURER, Build.MODEL)
             .joinToString(" ")
             .trim()
             .ifBlank { "Android" }
         val generatedUtc = AppLogBuffer.TIMESTAMP_FMT.format(Instant.now())
+        val filterLabel = levelFilter?.displayLabel ?: "All"
         return buildString {
             appendLine("=== Mythos Library Diagnostics ===")
             appendLine("App: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) [${BuildConfig.BUILD_TYPE}]")
             appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
             appendLine("Device: $device")
             appendLine("Server: ${LogRedactor.formatHostOnly(serverUrl)}")
+            if (shownEntries != null && totalEntries != null) {
+                appendLine("Entries: $shownEntries/$totalEntries (filter=$filterLabel)")
+            }
             append("Generated (UTC): $generatedUtc")
         }
     }
@@ -284,7 +296,12 @@ class AppLogger @Inject constructor(
         }
         return AppLogBuffer.formatEntries(
             entries = filtered,
-            header = buildDiagnosticHeader(serverUrl),
+            header = buildDiagnosticHeader(
+                serverUrl = serverUrl,
+                levelFilter = levelFilter,
+                shownEntries = filtered.size,
+                totalEntries = current.size,
+            ),
         )
     }
 
@@ -361,8 +378,13 @@ class AppLogger @Inject constructor(
                 val file = activeLogFile()
                 file.appendText("${entry.formatLine()}\n")
                 if (file.length() > MAX_LOG_FILE_BYTES) {
-                    val tailLines = file.readLines().takeLast(AppLogBuffer.DEFAULT_MAX_ENTRIES)
-                    file.writeText(tailLines.joinToString("\n", postfix = "\n"))
+                    val snapshot = buffer.entries.value
+                    val content = if (snapshot.isEmpty()) {
+                        ""
+                    } else {
+                        snapshot.joinToString("\n", postfix = "\n") { it.formatLine() }
+                    }
+                    file.writeText(content)
                 }
             }
         }
@@ -370,7 +392,7 @@ class AppLogger @Inject constructor(
 
     private companion object {
         const val ACTIVE_LOG_FILENAME = "mythos-app.log"
-        const val MAX_LOG_FILE_BYTES = 256L * 1024L
+        const val MAX_LOG_FILE_BYTES = 1024L * 1024L
         val EXPORT_FILENAME_FMT: DateTimeFormatter =
             DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US)
                 .withZone(ZoneOffset.UTC)

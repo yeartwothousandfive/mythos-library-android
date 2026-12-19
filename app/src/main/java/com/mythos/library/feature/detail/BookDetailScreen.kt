@@ -57,6 +57,7 @@ import com.mythos.library.core.database.BookEntity
 import com.mythos.library.core.database.BookFileEntity
 import com.mythos.library.core.database.DownloadEntity
 import com.mythos.library.core.database.MythosDao
+import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.sync.SyncManager
 import com.mythos.library.core.sync.SyncMappers
 import com.mythos.library.core.transfer.TransferManager
@@ -75,6 +76,7 @@ class BookDetailViewModel @Inject constructor(
     private val dao: MythosDao,
     private val syncManager: SyncManager,
     val transferManager: TransferManager,
+    private val logger: AppLogger,
 ) : ViewModel() {
 
     fun observeBook(bookId: Long): Flow<BookEntity?> = dao.observeBook(bookId)
@@ -84,13 +86,16 @@ class BookDetailViewModel @Inject constructor(
 
     fun toggleFavorite(book: BookEntity) {
         viewModelScope.launch {
-            dao.updateBookFavorite(book.id, !book.isFavorite)
+            val next = !book.isFavorite
+            logger.d("Book", "Toggled favorite bookId=${book.id} -> $next")
+            dao.updateBookFavorite(book.id, next)
             syncManager.enqueueMutation(SyncManager.MUTATION_FAVORITE, book.id)
         }
     }
 
     fun setStatus(bookId: Long, status: String) {
         viewModelScope.launch {
+            logger.d("Book", "Updated status bookId=$bookId -> $status")
             dao.updateBookStatus(bookId, status)
             syncManager.enqueueStatusChange(bookId, status)
         }
@@ -98,9 +103,14 @@ class BookDetailViewModel @Inject constructor(
 
     fun setRating(bookId: Long, rating: Int?) {
         viewModelScope.launch {
+            logger.d("Book", "Updated rating bookId=$bookId -> ${rating ?: "none"}")
             dao.updateBookRating(bookId, rating)
             syncManager.enqueueRatingChange(bookId, rating)
         }
+    }
+
+    fun logExternalOpenFailure(format: String, err: Throwable) {
+        logger.w("Book", "Failed to open .$format externally: ${err.localizedMessage ?: err.javaClass.simpleName}")
     }
 
     fun downloadFile(book: BookEntity, file: BookFileEntity) {
@@ -338,7 +348,8 @@ fun BookDetailScreen(
                                         runCatching {
                                             val intent = viewModel.transferManager.buildExternalOpenIntent(localFile, file.mimeType)
                                             context.startActivity(intent)
-                                        }.onFailure {
+                                        }.onFailure { err ->
+                                            viewModel.logExternalOpenFailure(file.format, err)
                                             Toast.makeText(context, "No external app found for .${file.format}", Toast.LENGTH_SHORT).show()
                                         }
                                     },

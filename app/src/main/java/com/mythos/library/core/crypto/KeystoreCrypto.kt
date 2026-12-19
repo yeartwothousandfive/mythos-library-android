@@ -3,6 +3,7 @@ package com.mythos.library.core.crypto
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.mythos.library.core.logging.AppLogger
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -19,7 +20,9 @@ import javax.inject.Singleton
  * the keystore key was invalidated after a restore or credential wipe.
  */
 @Singleton
-class KeystoreCrypto @Inject constructor() {
+class KeystoreCrypto @Inject constructor(
+    private val logger: AppLogger,
+) {
 
     fun encrypt(plaintext: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -43,6 +46,8 @@ class KeystoreCrypto @Inject constructor() {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
         String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+    }.onFailure { err ->
+        logger.w("Crypto", "AndroidKeyStore decrypt failed (${err.javaClass.simpleName}: ${err.message})")
     }.getOrNull()
 
     private fun getOrCreateKey(): SecretKey {

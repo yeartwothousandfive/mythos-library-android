@@ -8,6 +8,7 @@ import com.mythos.library.core.database.BookFileEntity
 import com.mythos.library.core.database.MythosDao
 import com.mythos.library.core.database.ReadingProgressEntity
 import com.mythos.library.core.logging.AppLogger
+import com.mythos.library.core.logging.LogLevel
 import com.mythos.library.core.network.CreateBookmarkRequestDto
 import com.mythos.library.core.network.MythosApiService
 import com.mythos.library.core.network.ReadingProgressDto
@@ -137,9 +138,14 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    fun logEngineEvent(level: LogLevel, message: String, throwable: Throwable? = null) {
+        logger.log(level, "Reader", message, throwable)
+    }
+
     fun flushProgressNow() {
         saveJob?.cancel()
         viewModelScope.launch {
+            logger.d("Reader", "Flushing reading progress")
             persistProgress(force = false)
         }
     }
@@ -147,6 +153,7 @@ class ReaderViewModel @Inject constructor(
     fun acceptServerConflictPosition() {
         val server = _uiState.value.conflictProgress ?: return
         val posJson = server.position?.toString() ?: return
+        logger.i("Reader", "Accepted remote conflict position (${server.progressPercent?.toInt() ?: 0}%)")
         _uiState.update {
             it.copy(
                 conflictProgress = null,
@@ -161,6 +168,7 @@ class ReaderViewModel @Inject constructor(
     }
 
     fun keepLocalConflictPosition() {
+        logger.i("Reader", "Kept local position over remote conflict; force-saving")
         _uiState.update { it.copy(conflictProgress = null) }
         viewModelScope.launch {
             persistProgress(force = true)
@@ -197,7 +205,9 @@ class ReaderViewModel @Inject constructor(
         val book = state.book ?: return
         val file = state.file ?: return
         val posJson = state.currentPositionJson ?: return
-        val posObj = runCatching { json.decodeFromString<JsonObject>(posJson) }.getOrNull() ?: return
+        val posObj = runCatching { json.decodeFromString<JsonObject>(posJson) }.onFailure { err ->
+            logger.w("Reader", "Skipping progress persist for bookId=${book.id}: invalid position JSON", err)
+        }.getOrNull() ?: return
         val label = state.currentLabel.ifBlank { "${state.currentPercent.toInt()}%" }
 
         viewModelScope.launch {
@@ -217,6 +227,7 @@ class ReaderViewModel @Inject constructor(
                 if (resp.isSuccessful && created != null) {
                     val entity = SyncMappers.toAnnotationEntity(created, "bookmark")
                     dao.upsertAnnotations(listOf(entity))
+                    logger.i("Reader", "Saved bookmark for bookId=${book.id}: '$label'")
                     _uiState.update {
                         it.copy(
                             bookmarks = listOf(entity) + it.bookmarks,
@@ -224,9 +235,11 @@ class ReaderViewModel @Inject constructor(
                         )
                     }
                 } else {
+                    logger.w("Reader", "Could not save bookmark for bookId=${book.id} (HTTP ${resp.code()})")
                     _uiState.update { it.copy(statusNotice = "Could not save bookmark online.") }
                 }
-            }.onFailure {
+            }.onFailure { err ->
+                logger.w("Reader", "Bookmark save failed for bookId=${book.id}: ${err.localizedMessage ?: err.javaClass.simpleName}", err)
                 _uiState.update { it.copy(statusNotice = "Offline — bookmark requires connection right now.") }
             }
         }
@@ -237,7 +250,9 @@ class ReaderViewModel @Inject constructor(
         val book = state.book ?: return
         val file = state.file ?: return
         val posJson = state.currentPositionJson ?: return
-        val posObj = runCatching { json.decodeFromString<JsonObject>(posJson) }.getOrNull() ?: return
+        val posObj = runCatching { json.decodeFromString<JsonObject>(posJson) }.onFailure { err ->
+            logger.w("Reader", "Skipping progress persist for bookId=${book.id}: invalid position JSON", err)
+        }.getOrNull() ?: return
         val nowUtc = UTC_FMT.format(Instant.now())
 
         dao.upsertReadingProgress(
@@ -271,12 +286,15 @@ class ReaderViewModel @Inject constructor(
             when {
                 response.isSuccessful -> {
                     val serverUpdatedAt = response.body()?.updatedAt ?: nowUtc
+                    logger.d("Reader", "Saved remote progress for bookId=${book.id} (${state.currentPercent.toInt()}%, force=$force)")
                     _uiState.update { it.copy(baseUpdatedAt = serverUpdatedAt) }
                 }
                 response.code() == 409 -> {
                     logger.w("Reader", "Progress conflict (HTTP 409) for bookId=${book.id}")
                     val conflictBody = response.errorBody()?.string()?.let { raw ->
-                        runCatching { json.decodeFromString<SaveProgressResponseDto>(raw) }.getOrNull()
+                        runCatching { json.decodeFromString<SaveProgressResponseDto>(raw) }
+                            .onFailure { err -> logger.w("Reader", "Failed to parse 409 conflict payload", err) }
+                            .getOrNull()
                     }
                     if (conflictBody?.serverProgress != null) {
                         _uiState.update { it.copy(conflictProgress = conflictBody.serverProgress) }

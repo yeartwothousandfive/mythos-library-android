@@ -57,6 +57,7 @@ import com.mythos.library.core.crypto.AuthSession
 import com.mythos.library.core.crypto.SecureAuthStore
 import com.mythos.library.core.database.DownloadEntity
 import com.mythos.library.core.database.MythosDao
+import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.network.MythosApiService
 import com.mythos.library.core.sync.SyncManager
 import com.mythos.library.core.sync.SyncMappers
@@ -88,6 +89,7 @@ class MainShellViewModel @Inject constructor(
     val dao: MythosDao,
     val syncManager: SyncManager,
     val transferManager: TransferManager,
+    private val logger: AppLogger,
 ) : ViewModel() {
 
     private val _pendingUploads = MutableStateFlow<List<StagedUpload>>(emptyList())
@@ -124,6 +126,7 @@ class MainShellViewModel @Inject constructor(
     fun confirmPendingUploads() {
         val list = _pendingUploads.value
         _pendingUploads.value = emptyList()
+        logger.i("Transfer", "User confirmed ${list.size} staged upload(s)")
         list.forEach { transferManager.enqueueUpload(it) }
         if (list.isNotEmpty()) {
             _uploadNotice.value = "Queued ${list.size} book(s) for upload."
@@ -133,6 +136,9 @@ class MainShellViewModel @Inject constructor(
     fun cancelPendingUploads() {
         val list = _pendingUploads.value
         _pendingUploads.value = emptyList()
+        if (list.isNotEmpty()) {
+            logger.i("Transfer", "User cancelled ${list.size} staged upload(s)")
+        }
         list.forEach { java.io.File(it.cachePath).delete() }
     }
 
@@ -148,13 +154,17 @@ class MainShellViewModel @Inject constructor(
 
     fun toggleDynamicColor(current: Boolean) {
         viewModelScope.launch {
+            logger.d("UI", "Dynamic color toggled to ${!current}")
             authStore.setDynamicColorEnabled(!current)
         }
     }
 
     fun signOut() {
         viewModelScope.launch {
-            runCatching { api.logout() }
+            logger.i("Auth", "User initiated sign-out")
+            runCatching { api.logout() }.onFailure { err ->
+                logger.w("Auth", "Remote logout call failed (${err.localizedMessage ?: err.javaClass.simpleName}); clearing local session anyway")
+            }
             authStore.clearTokenOnly()
         }
     }

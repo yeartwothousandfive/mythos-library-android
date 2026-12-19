@@ -6,11 +6,15 @@ import android.app.NotificationManager
 import android.os.Build
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import coil3.EventListener
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.ErrorResult
+import coil3.request.ImageRequest
 import com.mythos.library.core.logging.AppLogger
+import com.mythos.library.core.logging.LogRedactor
 import com.mythos.library.core.network.ApiClient
 import dagger.hilt.android.HiltAndroidApp
 import okhttp3.OkHttpClient
@@ -49,6 +53,18 @@ class MythosApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
             .components {
                 add(OkHttpNetworkFetcherFactory(callFactory = { apiClient }))
             }
+            .eventListener(
+                object : EventListener() {
+                    override fun onError(request: ImageRequest, result: ErrorResult) {
+                        val target = LogRedactor.sanitizeUrl(request.data.toString())
+                        val err = result.throwable
+                        appLogger.w(
+                            "Covers",
+                            "Image load failed ($target): ${err.localizedMessage ?: err.javaClass.simpleName}",
+                        )
+                    }
+                },
+            )
             .build()
 
     private fun createNotificationChannels() {

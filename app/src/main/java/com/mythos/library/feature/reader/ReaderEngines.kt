@@ -9,7 +9,10 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
+import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -58,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewAssetLoader
+import com.mythos.library.core.logging.LogLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.sync.Mutex
@@ -139,6 +143,7 @@ fun EpubMobiReaderView(
     onRelocate: (positionJson: String, percent: Double, label: String) -> Unit,
     onCenterTap: () -> Unit,
     onJumpConsumed: () -> Unit,
+    onLog: (LogLevel, String, Throwable?) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -198,16 +203,35 @@ fun EpubMobiReaderView(
 
                         @JavascriptInterface
                         fun onReady() {
-                            // Handled by host.html removing its loading overlay
+                            post { onLog(LogLevel.INFO, "EPUB/MOBI renderer ready ($filename)", null) }
                         }
 
                         @JavascriptInterface
                         fun onError(message: String) {
-                            // Rendered inside host.html status container
+                            post { onLog(LogLevel.ERROR, "EPUB/MOBI renderer error ($filename): $message", null) }
                         }
                     },
                     "MythosBridge",
                 )
+
+                webChromeClient = object : WebChromeClient() {
+                    override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
+                        val level = when (consoleMessage.messageLevel()) {
+                            ConsoleMessage.MessageLevel.ERROR -> LogLevel.ERROR
+                            ConsoleMessage.MessageLevel.WARNING -> LogLevel.WARN
+                            else -> null
+                        }
+                        if (level != null) {
+                            val src = consoleMessage.sourceId()?.substringAfterLast('/').orEmpty()
+                            onLog(
+                                level,
+                                "WebView JS [$src:${consoleMessage.lineNumber()}]: ${consoleMessage.message()}",
+                                null,
+                            )
+                        }
+                        return super.onConsoleMessage(consoleMessage)
+                    }
+                }
 
                 webViewClient = object : WebViewClient() {
                     override fun shouldInterceptRequest(
@@ -217,10 +241,23 @@ fun EpubMobiReaderView(
                         val uri = request.url
                         // Strictly sandbox: block all external hosts so untrusted EPUBs cannot phone home
                         if (uri.host != WebViewAssetLoader.DEFAULT_DOMAIN) {
+                            onLog(LogLevel.WARN, "Blocked external WebView request to host '${uri.host}'", null)
                             return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                         }
                         return assetLoader.shouldInterceptRequest(uri)
                             ?: WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                    }
+
+                    override fun onReceivedError(
+                        view: WebView,
+                        request: WebResourceRequest,
+                        error: WebResourceError,
+                    ) {
+                        onLog(
+                            LogLevel.ERROR,
+                            "WebView resource error (${error.errorCode}: ${error.description}) on ${request.url.encodedPath}",
+                            null,
+                        )
                     }
                 }
 
@@ -260,6 +297,7 @@ fun PdfBookReaderView(
     onRelocate: (positionJson: String, percent: Double, label: String) -> Unit,
     onCenterTap: () -> Unit,
     onJumpConsumed: () -> Unit,
+    onLog: (LogLevel, String, Throwable?) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val renderMutex = remember { Mutex() }
@@ -276,8 +314,10 @@ fun PdfBookReaderView(
             descriptor = pfd
             renderer = pdf
             pageCount = pdf.pageCount
-        }.onFailure {
-            errorMsg = "Could not open PDF: ${it.localizedMessage}"
+            onLog(LogLevel.INFO, "Opened PDF (${pdf.pageCount} pages)", null)
+        }.onFailure { err ->
+            onLog(LogLevel.ERROR, "Could not open PDF (${localFile.name}): ${err.localizedMessage ?: err.javaClass.simpleName}", err)
+            errorMsg = "Could not open PDF: ${err.localizedMessage}"
         }
         onDispose {
             bitmapCache.evictAll()
@@ -369,6 +409,8 @@ fun PdfBookReaderView(
                                 bitmapCache.put(pageIndex, bmp)
                                 bmp
                             }
+                        }.onFailure { err ->
+                            onLog(LogLevel.WARN, "PDF page render failed (page=${pageIndex + 1}): ${err.localizedMessage ?: err.javaClass.simpleName}", err)
                         }.getOrNull()
                     }
                 }
@@ -430,6 +472,7 @@ fun CbzBookReaderView(
     onRelocate: (positionJson: String, percent: Double, label: String) -> Unit,
     onCenterTap: () -> Unit,
     onJumpConsumed: () -> Unit,
+    onLog: (LogLevel, String, Throwable?) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     var zipFile by remember(localFile.absolutePath) { mutableStateOf<ZipFile?>(null) }
@@ -446,9 +489,15 @@ fun CbzBookReaderView(
                 .toList()
             zipFile = zf
             entryNames = entries
-            if (entries.isEmpty()) errorMsg = "No readable image pages found in CBZ archive."
-        }.onFailure {
-            errorMsg = "Could not open CBZ archive: ${it.localizedMessage}"
+            if (entries.isEmpty()) {
+                onLog(LogLevel.WARN, "CBZ archive '${localFile.name}' contained no readable images", null)
+                errorMsg = "No readable image pages found in CBZ archive."
+            } else {
+                onLog(LogLevel.INFO, "Opened CBZ archive (${entries.size} pages)", null)
+            }
+        }.onFailure { err ->
+            onLog(LogLevel.ERROR, "Could not open CBZ archive (${localFile.name}): ${err.localizedMessage ?: err.javaClass.simpleName}", err)
+            errorMsg = "Could not open CBZ archive: ${err.localizedMessage}"
         }
         onDispose {
             runCatching { zipFile?.close() }
@@ -512,6 +561,8 @@ fun CbzBookReaderView(
                         sample *= 2
                     }
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                }.onFailure { err ->
+                    onLog(LogLevel.WARN, "CBZ page decode failed (page=${pageIndex + 1}): ${err.localizedMessage ?: err.javaClass.simpleName}", err)
                 }.getOrNull()
             }
         }
@@ -547,6 +598,7 @@ fun TxtBookReaderView(
     onRelocate: (positionJson: String, percent: Double, label: String) -> Unit,
     onCenterTap: () -> Unit,
     onJumpConsumed: () -> Unit,
+    onLog: (LogLevel, String, Throwable?) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     var paragraphs by remember(localFile.absolutePath) { mutableStateOf<List<String>>(emptyList()) }
@@ -554,12 +606,18 @@ fun TxtBookReaderView(
 
     LaunchedEffect(localFile.absolutePath) {
         paragraphs = withContext(Dispatchers.IO) {
-            val raw = runCatching { localFile.readText(Charsets.UTF_8) }.getOrDefault("")
-            raw.replace("\r\n", "\n")
+            val raw = runCatching { localFile.readText(Charsets.UTF_8) }
+                .onFailure { err ->
+                    onLog(LogLevel.ERROR, "Failed to read TXT file (${localFile.name}): ${err.localizedMessage ?: err.javaClass.simpleName}", err)
+                }
+                .getOrDefault("")
+            val parsed = raw.replace("\r\n", "\n")
                 .split(Regex("\n{2,}"))
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .ifEmpty { listOf(raw.ifBlank { "(Empty text file)" }) }
+            onLog(LogLevel.DEBUG, "Loaded TXT book (${parsed.size} paragraphs)", null)
+            parsed
         }
         loaded = true
     }

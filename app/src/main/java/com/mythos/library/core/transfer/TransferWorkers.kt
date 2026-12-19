@@ -125,6 +125,7 @@ class TransferManager @Inject constructor(
                 updatedAtEpochMs = System.currentTimeMillis(),
             ),
         )
+        logger.i("Transfer", "Removed offline copy bookId=${download.bookId} fileId=${download.fileId}")
     }
 
     /**
@@ -163,12 +164,15 @@ class TransferManager @Inject constructor(
             }
 
             val shaHex = digest.digest().joinToString("") { "%02x".format(it) }
+            logger.i("Transfer", "Staged upload '$filename' ($totalBytes bytes, sha256=${shaHex.take(12)}…)")
             StagedUpload(
                 cachePath = tempFile.absolutePath,
                 originalFilename = filename,
                 sizeBytes = totalBytes,
                 sha256 = shaHex,
             )
+        }.onFailure { err ->
+            logger.e("Transfer", "Failed to stage upload URI: ${err.localizedMessage ?: err.javaClass.simpleName}", err)
         }
     }
 
@@ -247,10 +251,14 @@ class DownloadBookWorker @AssistedInject constructor(
         val title = inputData.getString(KEY_TITLE).orEmpty().ifBlank { "Book" }
         val expectedSha = inputData.getString(KEY_EXPECTED_SHA).orEmpty().lowercase()
         val declaredTotal = inputData.getLong(KEY_TOTAL_BYTES, 0L)
-        if (bookId <= 0L || fileId <= 0L || format.isBlank()) return Result.failure()
+        if (bookId <= 0L || fileId <= 0L || format.isBlank()) {
+            logger.e("Transfer", "DownloadBookWorker rejected invalid input (bookId=$bookId, fileId=$fileId, format='$format')")
+            return Result.failure()
+        }
 
         val targetFile = transferManager.localBookFile(bookId, fileId, format)
         val partFile = File("${targetFile.absolutePath}.part")
+        logger.i("Transfer", "Starting download bookId=$bookId fileId=$fileId (${format.uppercase()}, declared=${declaredTotal}B)")
 
         runCatching { setForeground(buildForegroundInfo(fileId.toInt(), "Downloading $title", 0, 100, true)) }
 
@@ -269,6 +277,10 @@ class DownloadBookWorker @AssistedInject constructor(
                     source.url
                 }
                 val client = if (source.requiresAuth) apiClient else storageClient
+                logger.d(
+                    "Transfer",
+                    "Resolved download source bookId=$bookId fileId=$fileId (requiresAuth=${source.requiresAuth}, size=${totalBytes}B)",
+                )
                 val request = Request.Builder().url(downloadUrl).get().build()
 
                 dao.upsertDownload(
@@ -345,7 +357,9 @@ class DownloadBookWorker @AssistedInject constructor(
                 val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
                 val effectiveExpected = source.sha256.lowercase().ifBlank { expectedSha }
                 if (effectiveExpected.length == 64 && actualSha != effectiveExpected) {
-                    throw IllegalStateException("Downloaded file failed SHA-256 integrity verification")
+                    throw IllegalStateException(
+                        "Downloaded file failed SHA-256 integrity verification (expected=${effectiveExpected.take(12)}…, actual=${actualSha.take(12)}…)",
+                    )
                 }
 
                 if (targetFile.exists()) targetFile.delete()
@@ -441,10 +455,15 @@ class UploadBookWorker @AssistedInject constructor(
         val sha256 = inputData.getString(KEY_SHA256).orEmpty()
         val file = File(cachePath)
         if (!file.exists() || filename.isBlank() || sizeBytes <= 0L) {
+            logger.e(
+                "Transfer",
+                "UploadBookWorker rejected invalid input (exists=${file.exists()}, filename='$filename', size=$sizeBytes)",
+            )
             return Result.failure()
         }
 
         val notifId = (filename.hashCode() and 0x7FFF) + 50_000
+        logger.i("Transfer", "Starting upload '$filename' ($sizeBytes bytes)")
         runCatching { setForeground(buildForegroundInfo(notifId, "Uploading $filename", 0, true)) }
 
         var uploadId: String? = null
@@ -463,6 +482,10 @@ class UploadBookWorker @AssistedInject constructor(
                 }
 
                 uploadId = initBody.uploadId
+                logger.d(
+                    "Transfer",
+                    "Upload init succeeded '$filename' (uploadId=${initBody.uploadId}, requiresAuth=${initBody.requiresAuth})",
+                )
                 val putUrl = if (initBody.uploadUrl.startsWith("/")) {
                     "${MythosApiInterceptor.PLACEHOLDER_BASE_URL.trimEnd('/')}${initBody.uploadUrl}"
                 } else {
@@ -523,13 +546,19 @@ class UploadBookWorker @AssistedInject constructor(
                 }
 
                 uploadId = null // Consumed cleanly
-                logger.i("Transfer", "Upload completed '$filename' ($sizeBytes bytes)")
+                logger.i(
+                    "Transfer",
+                    "Upload completed '$filename' ($sizeBytes bytes, bookId=${completeBody.bookId ?: -1L})",
+                )
                 syncManager.syncNow(forceFull = false)
                 Result.success()
             } catch (e: Throwable) {
                 logger.e("Transfer", "Upload failed '$filename': ${e.localizedMessage ?: e.javaClass.simpleName}", e)
                 uploadId?.let { id ->
-                    runCatching { api.uploadAbort(UploadAbortRequestDto(id)) }
+                    logger.w("Transfer", "Aborting failed uploadId=$id")
+                    runCatching { api.uploadAbort(UploadAbortRequestDto(id)) }.onFailure { abortErr ->
+                        logger.w("Transfer", "Upload abort failed for uploadId=$id: ${abortErr.localizedMessage ?: abortErr.javaClass.simpleName}")
+                    }
                 }
                 Result.failure(Data.Builder().putString("error", e.localizedMessage ?: "Upload failed").build())
             } finally {

@@ -80,7 +80,7 @@ object SyncMappers {
 
     fun toProgressEntities(dto: BookDetailDto): List<ReadingProgressEntity> =
         dto.progressByFormat.entries.mapNotNull { (format, p) ->
-            val posJson = p.position?.toString() ?: return@mapNotNull null
+            val posJson = p.position?.takeIf { it.isNotEmpty() }?.toString() ?: return@mapNotNull null
             ReadingProgressEntity(
                 bookId = dto.id,
                 bookFileId = p.bookFileId,
@@ -105,7 +105,7 @@ object SyncMappers {
             selectedText = dto.selectedText,
             color = dto.color,
             note = dto.note,
-            positionJson = dto.position?.toString(),
+            positionJson = dto.position?.takeIf { it.isNotEmpty() }?.toString(),
             locationLabel = dto.locationLabel,
             createdAt = dto.createdAt,
             updatedAt = dto.updatedAt,
