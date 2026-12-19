@@ -20,8 +20,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout full git history for changelog generation
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Validate Gradle Wrapper
         uses: gradle/actions/wrapper-validation@v4
@@ -72,20 +74,20 @@ jobs:
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/mythos-release.jks"
-          chmod 600 "$RUNNER_TEMP/mythos-release.jks"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/mythos-release.p12"
+          chmod 600 "$RUNNER_TEMP/mythos-release.p12"
 
       - name: Run Release Unit Tests & Assemble Signed Release APK (R8)
         env:
           APP_VERSION_NAME: ${{ steps.version.outputs.name }}
           APP_VERSION_CODE: ${{ steps.version.outputs.code }}
-          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/mythos-release.jks
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/mythos-release.p12
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew testReleaseUnitTest assembleRelease --stacktrace
 
-      - name: Verify APK signature & generate SHA-256 checksums
+      - name: Verify APK signature, generate checksums & release changelog
         run: |
           APK_SRC="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$APK_SRC" ]; then
@@ -95,21 +97,28 @@ jobs:
           APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
           "$APKSIGNER" verify --verbose --print-certs "$APK_SRC"
           mkdir -p release-dist
-          APK_OUT="release-dist/MythosLibrary-v${{ steps.version.outputs.name }}.apk"
-          cp "$APK_SRC" "$APK_OUT"
-          (cd release-dist && sha256sum "$(basename "$APK_OUT")" > SHA256SUMS.txt)
-          cat release-dist/SHA256SUMS.txt
+          APK_NAME="MythosLibrary-v${{ steps.version.outputs.name }}.apk"
+          cp "$APK_SRC" "release-dist/${APK_NAME}"
+          (cd release-dist && sha256sum "${APK_NAME}" > SHA256SUMS.txt)
+          chmod +x scripts/generate-release-notes.sh
+          ./scripts/generate-release-notes.sh \
+            "${{ steps.version.outputs.name }}" \
+            "${{ steps.version.outputs.code }}" \
+            "${APK_NAME}" \
+            "release-dist/SHA256SUMS.txt" \
+            "release-dist/RELEASE_NOTES.md"
+          cat release-dist/RELEASE_NOTES.md
 
       - name: Shred temporary keystore file
         if: always()
-        run: rm -f "$RUNNER_TEMP/mythos-release.jks"
+        run: rm -f "$RUNNER_TEMP/mythos-release.p12"
 
-      - name: Publish GitHub Release
+      - name: Publish GitHub Release with Categorized Changelog & Signed APK
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Mythos Library Android ${{ steps.version.outputs.tag }}
-          generate_release_notes: true
+          body_path: release-dist/RELEASE_NOTES.md
           files: |
             release-dist/MythosLibrary-v${{ steps.version.outputs.name }}.apk
             release-dist/SHA256SUMS.txt
