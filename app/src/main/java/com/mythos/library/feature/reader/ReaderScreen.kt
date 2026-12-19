@@ -118,7 +118,8 @@ fun ReaderScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         when {
-            state.isLoading -> {
+            // Also wait while the state still belongs to a previously opened file
+            state.isLoading || (state.error == null && state.file?.id != fileId) -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }

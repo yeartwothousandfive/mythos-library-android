@@ -1,4 +1,4 @@
-import { sanitizeChapterHtml } from '../../js/reader/sanitize-html.js'
+import { sanitizeChapterHtml } from './sanitize-html.js'
 
 const parseViewport = str => str
     ?.split(/[,;\s]/) // NOTE: technically, only the comma is valid

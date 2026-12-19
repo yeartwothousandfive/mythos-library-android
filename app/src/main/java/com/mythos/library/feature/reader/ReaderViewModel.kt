@@ -83,8 +83,13 @@ class ReaderViewModel @Inject constructor(
     private var saveJob: Job? = null
 
     fun load(bookId: Long, fileId: Long) {
+        // This ViewModel is Activity-scoped and reused across reader sessions: drop the previous
+        // book's state (file, position, bookmarks) so its renderer never flashes for the new book.
+        // Reader appearance preferences are kept.
+        _uiState.update {
+            ReaderUiState(isLoading = true, theme = it.theme, fontSizeSp = it.fontSizeSp, comicRtl = it.comicRtl)
+        }
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
             val book = dao.observeBook(bookId).first()
             val file = dao.getFileById(fileId)
             val download = dao.getDownloadByFileId(fileId)

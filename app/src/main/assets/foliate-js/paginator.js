@@ -1,4 +1,4 @@
-import { sanitizeChapterHtml } from '../../js/reader/sanitize-html.js'
+import { sanitizeChapterHtml } from './sanitize-html.js'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
