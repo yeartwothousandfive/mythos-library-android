@@ -1,7 +1,12 @@
 package com.mythos.library.feature.main
 
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +20,8 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -24,10 +31,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,14 +46,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.mythos.library.core.crypto.AuthSession
 import com.mythos.library.core.crypto.SecureAuthStore
+import com.mythos.library.core.database.DownloadEntity
+import com.mythos.library.core.database.MythosDao
 import com.mythos.library.core.network.MythosApiService
+import com.mythos.library.core.sync.SyncManager
+import com.mythos.library.core.sync.SyncMappers
+import com.mythos.library.core.transfer.StagedUpload
+import com.mythos.library.core.transfer.TransferManager
+import com.mythos.library.feature.browse.BrowseScreen
+import com.mythos.library.feature.detail.BookDetailScreen
+import com.mythos.library.feature.downloads.DownloadsScreen
+import com.mythos.library.feature.home.HomeScreen
+import com.mythos.library.feature.library.LibraryScreen
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -57,7 +84,66 @@ private enum class TopTab(val label: String, val icon: ImageVector) {
 class MainShellViewModel @Inject constructor(
     private val api: MythosApiService,
     private val authStore: SecureAuthStore,
+    val dao: MythosDao,
+    val syncManager: SyncManager,
+    val transferManager: TransferManager,
 ) : ViewModel() {
+
+    private val _pendingUploads = MutableStateFlow<List<StagedUpload>>(emptyList())
+    val pendingUploads: StateFlow<List<StagedUpload>> = _pendingUploads.asStateFlow()
+
+    private val _uploadNotice = MutableStateFlow<String?>(null)
+    val uploadNotice: StateFlow<String?> = _uploadNotice.asStateFlow()
+
+    fun sync(forceFull: Boolean = false) {
+        viewModelScope.launch {
+            syncManager.syncNow(forceFull)
+        }
+    }
+
+    fun stageUrisForUpload(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val staged = mutableListOf<StagedUpload>()
+            val errors = mutableListOf<String>()
+            uris.forEach { uri ->
+                transferManager.stageContentUriForUpload(uri)
+                    .onSuccess { staged.add(it) }
+                    .onFailure { errors.add(it.localizedMessage ?: "Unsupported file") }
+            }
+            if (staged.isNotEmpty()) {
+                _pendingUploads.value = _pendingUploads.value + staged
+            }
+            if (errors.isNotEmpty()) {
+                _uploadNotice.value = errors.first()
+            }
+        }
+    }
+
+    fun confirmPendingUploads() {
+        val list = _pendingUploads.value
+        _pendingUploads.value = emptyList()
+        list.forEach { transferManager.enqueueUpload(it) }
+        if (list.isNotEmpty()) {
+            _uploadNotice.value = "Queued ${list.size} book(s) for upload."
+        }
+    }
+
+    fun cancelPendingUploads() {
+        val list = _pendingUploads.value
+        _pendingUploads.value = emptyList()
+        list.forEach { java.io.File(it.cachePath).delete() }
+    }
+
+    fun consumeUploadNotice() {
+        _uploadNotice.value = null
+    }
+
+    fun removeDownload(download: DownloadEntity) {
+        viewModelScope.launch {
+            transferManager.removeLocalDownload(download)
+        }
+    }
 
     fun toggleDynamicColor(current: Boolean) {
         viewModelScope.launch {
@@ -78,94 +164,207 @@ class MainShellViewModel @Inject constructor(
 fun MainShellScreen(
     session: AuthSession,
     isWakingServer: Boolean,
+    incomingShareUris: List<Uri> = emptyList(),
+    onConsumeIncomingShares: () -> Unit = {},
+    onOpenReader: (bookId: Long, fileId: Long) -> Unit = { _, _ -> },
     viewModel: MainShellViewModel = hiltViewModel(),
 ) {
+    val context = LocalContext.current
     var selectedTab by rememberSaveable { mutableStateOf(TopTab.HOME) }
+    var activeBookId by rememberSaveable { mutableStateOf<Long?>(null) }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(selectedTab.label) },
-                actions = {
-                    IconButton(onClick = { viewModel.toggleDynamicColor(session.dynamicColorEnabled) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Palette,
-                            contentDescription = "Toggle Material You dynamic color",
-                        )
-                    }
-                    IconButton(onClick = viewModel::signOut) {
-                        Icon(
-                            imageVector = Icons.Rounded.Logout,
-                            contentDescription = "Sign out",
-                        )
-                    }
-                },
-            )
-        },
-        bottomBar = {
-            NavigationBar {
-                TopTab.entries.forEach { tab ->
-                    NavigationBarItem(
-                        selected = selectedTab == tab,
-                        onClick = { selectedTab = tab },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) },
-                    )
-                }
-            }
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
-        ) {
-            if (isWakingServer) {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text(
-                            text = "Waking up your Mythos server…",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            }
+    val allBooks by viewModel.dao.observeAllBooks().collectAsStateWithLifecycle(initialValue = emptyList())
+    val continueReading by viewModel.dao.observeContinueReading().collectAsStateWithLifecycle(initialValue = emptyList())
+    val collections by viewModel.dao.observeCollections().collectAsStateWithLifecycle(initialValue = emptyList())
+    val series by viewModel.dao.observeSeries().collectAsStateWithLifecycle(initialValue = emptyList())
+    val smartShelves by viewModel.dao.observeSmartShelves().collectAsStateWithLifecycle(initialValue = emptyList())
+    val annotations by viewModel.dao.observeAllAnnotations().collectAsStateWithLifecycle(initialValue = emptyList())
+    val downloads by viewModel.dao.observeDownloads().collectAsStateWithLifecycle(initialValue = emptyList())
+    val pendingMutations by viewModel.dao.observePendingMutationCount().collectAsStateWithLifecycle(initialValue = 0)
+    val syncState by viewModel.syncManager.syncState.collectAsStateWithLifecycle()
+    val pendingUploads by viewModel.pendingUploads.collectAsStateWithLifecycle()
+    val uploadNotice by viewModel.uploadNotice.collectAsStateWithLifecycle()
 
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
+    val downloadedBookIds = downloads
+        .filter { it.status == TransferManager.STATUS_COMPLETED }
+        .map { it.bookId }
+        .toSet()
+    val booksById = allBooks.associateBy { it.id }
+
+    val pickUploadLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.stageUrisForUpload(uris)
+        }
+    }
+
+    LaunchedEffect(session.serverUrl) {
+        viewModel.sync(forceFull = false)
+    }
+
+    LaunchedEffect(incomingShareUris) {
+        if (incomingShareUris.isNotEmpty()) {
+            viewModel.stageUrisForUpload(incomingShareUris)
+            onConsumeIncomingShares()
+        }
+    }
+
+    LaunchedEffect(uploadNotice) {
+        uploadNotice?.let { msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            viewModel.consumeUploadNotice()
+        }
+    }
+
+    if (pendingUploads.isNotEmpty()) {
+        val summary = pendingUploads.joinToString("\n") {
+            "• ${it.originalFilename} (${SyncMappers.formatBytes(it.sizeBytes)})"
+        }
+        AlertDialog(
+            onDismissRequest = viewModel::cancelPendingUploads,
+            title = { Text("Upload to Mythos Library?") },
+            text = { Text(summary) },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmPendingUploads) {
+                    Text("Upload")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::cancelPendingUploads) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    val openBookId = activeBookId
+    if (openBookId != null) {
+        BookDetailScreen(
+            bookId = openBookId,
+            serverUrl = session.serverUrl,
+            onBack = { activeBookId = null },
+            onOpenReader = onOpenReader,
+        )
+        return
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text(selectedTab.label) },
+                    actions = {
+                        IconButton(onClick = { viewModel.sync(forceFull = true) }) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Sync now")
+                        }
+                        IconButton(onClick = { viewModel.toggleDynamicColor(session.dynamicColorEnabled) }) {
+                            Icon(Icons.Rounded.Palette, contentDescription = "Toggle Material You color")
+                        }
+                        IconButton(onClick = viewModel::signOut) {
+                            Icon(Icons.Rounded.Logout, contentDescription = "Sign out")
+                        }
+                    },
+                )
+            },
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar {
+                        TopTab.entries.forEach { tab ->
+                            NavigationBarItem(
+                                selected = selectedTab == tab,
+                                onClick = { selectedTab = tab },
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                label = { Text(tab.label) },
+                            )
+                        }
+                    }
+                }
+            },
+        ) { padding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "Connected to Mythos Library",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                    Text(
-                        text = session.serverUrl,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = "Device: ${session.deviceName.ifBlank { "Android" }}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                if (useRail) {
+                    NavigationRail {
+                        TopTab.entries.forEach { tab ->
+                            NavigationRailItem(
+                                selected = selectedTab == tab,
+                                onClick = { selectedTab = tab },
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                label = { Text(tab.label) },
+                            )
+                        }
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    if (isWakingServer) {
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Text(
+                                    text = "Waking up your Mythos server… cached books stay available offline.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        when (selectedTab) {
+                            TopTab.HOME -> HomeScreen(
+                                serverUrl = session.serverUrl,
+                                allBooks = allBooks,
+                                continueReading = continueReading,
+                                downloadedBookIds = downloadedBookIds,
+                                pendingMutations = pendingMutations,
+                                isSyncing = syncState.isSyncing,
+                                lastSyncError = syncState.lastError,
+                                onRefresh = { viewModel.sync(forceFull = false) },
+                                onBookClick = { activeBookId = it },
+                            )
+                            TopTab.LIBRARY -> LibraryScreen(
+                                serverUrl = session.serverUrl,
+                                allBooks = allBooks,
+                                downloadedBookIds = downloadedBookIds,
+                                isSyncing = syncState.isSyncing,
+                                onRefresh = { viewModel.sync(forceFull = false) },
+                                onBookClick = { activeBookId = it },
+                            )
+                            TopTab.BROWSE -> BrowseScreen(
+                                collections = collections,
+                                series = series,
+                                smartShelves = smartShelves,
+                                annotations = annotations,
+                                onOpenBook = { activeBookId = it },
+                            )
+                            TopTab.DOWNLOADS -> DownloadsScreen(
+                                downloads = downloads,
+                                booksById = booksById,
+                                onOpenBook = { activeBookId = it },
+                                onRemoveDownload = viewModel::removeDownload,
+                                onPickUploadFile = {
+                                    pickUploadLauncher.launch(arrayOf("*/*"))
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }

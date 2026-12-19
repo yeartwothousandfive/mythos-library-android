@@ -1,6 +1,10 @@
 package com.mythos.library
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -8,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -30,10 +36,13 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var statusTracker: ServerStatusTracker
 
+    private var sharedUris by mutableStateOf<List<Uri>>(emptyList())
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        captureShareIntent(intent)
 
         setContent {
             val session by authStore.sessionFlow.collectAsStateWithLifecycle(initialValue = AuthSession())
@@ -51,6 +60,15 @@ class MainActivity : ComponentActivity() {
                         MainShellScreen(
                             session = session,
                             isWakingServer = isWakingServer,
+                            incomingShareUris = sharedUris,
+                            onConsumeIncomingShares = { sharedUris = emptyList() },
+                            onOpenReader = { _, _ ->
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Built-in reader activates next — use External for now.",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
                         )
                     } else {
                         AuthScreen(
@@ -60,6 +78,39 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        captureShareIntent(intent)
+    }
+
+    private fun captureShareIntent(intent: Intent?) {
+        if (intent == null) return
+        val extracted = when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                listOfNotNull(uri)
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val uris = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                }
+                uris.orEmpty()
+            }
+            else -> emptyList()
+        }
+        if (extracted.isNotEmpty()) {
+            sharedUris = extracted
         }
     }
 }

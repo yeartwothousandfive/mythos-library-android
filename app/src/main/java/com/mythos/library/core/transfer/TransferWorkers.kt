@@ -1,0 +1,558 @@
+package com.mythos.library.core.transfer
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import androidx.core.app.NotificationCompat
+import androidx.core.content.FileProvider
+import androidx.hilt.work.HiltWorker
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.mythos.library.MythosApp
+import com.mythos.library.R
+import com.mythos.library.core.database.BookFileEntity
+import com.mythos.library.core.database.DownloadEntity
+import com.mythos.library.core.database.MythosDao
+import com.mythos.library.core.network.ApiClient
+import com.mythos.library.core.network.MythosApiInterceptor
+import com.mythos.library.core.network.MythosApiService
+import com.mythos.library.core.network.StorageClient
+import com.mythos.library.core.network.UploadAbortRequestDto
+import com.mythos.library.core.network.UploadCompleteRequestDto
+import com.mythos.library.core.network.UploadInitRequestDto
+import com.mythos.library.core.sync.SyncManager
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedInject
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okio.BufferedSink
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class StagedUpload(
+    val cachePath: String,
+    val originalFilename: String,
+    val sizeBytes: Long,
+    val sha256: String,
+)
+
+@Singleton
+class TransferManager @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val dao: MythosDao,
+) {
+    fun booksRootDir(): File = File(context.filesDir, "books").apply { mkdirs() }
+
+    fun localBookFile(bookId: Long, fileId: Long, format: String): File {
+        val dir = File(booksRootDir(), bookId.toString()).apply { mkdirs() }
+        val cleanExt = format.lowercase().replace(Regex("[^a-z0-9]"), "")
+        return File(dir, "$fileId.$cleanExt")
+    }
+
+    suspend fun enqueueDownload(bookId: Long, file: BookFileEntity, bookTitle: String) {
+        val target = localBookFile(bookId, file.id, file.format)
+        dao.upsertDownload(
+            DownloadEntity(
+                fileId = file.id,
+                bookId = bookId,
+                format = file.format,
+                localPath = target.absolutePath,
+                sha256 = file.sha256Checksum,
+                totalBytes = file.fileSizeBytes,
+                downloadedBytes = 0L,
+                status = STATUS_QUEUED,
+                errorMessage = null,
+                updatedAtEpochMs = System.currentTimeMillis(),
+            ),
+        )
+
+        val input = Data.Builder()
+            .putLong(DownloadBookWorker.KEY_BOOK_ID, bookId)
+            .putLong(DownloadBookWorker.KEY_FILE_ID, file.id)
+            .putString(DownloadBookWorker.KEY_FORMAT, file.format)
+            .putString(DownloadBookWorker.KEY_TITLE, bookTitle)
+            .putString(DownloadBookWorker.KEY_EXPECTED_SHA, file.sha256Checksum)
+            .putLong(DownloadBookWorker.KEY_TOTAL_BYTES, file.fileSizeBytes)
+            .build()
+
+        val request = OneTimeWorkRequestBuilder<DownloadBookWorker>()
+            .setInputData(input)
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build(),
+            )
+            .build()
+
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "download_file_${file.id}",
+            ExistingWorkPolicy.REPLACE,
+            request,
+        )
+    }
+
+    suspend fun removeLocalDownload(download: DownloadEntity) {
+        withContext(Dispatchers.IO) {
+            File(download.localPath).delete()
+            File("${download.localPath}.part").delete()
+        }
+        dao.upsertDownload(
+            download.copy(
+                status = STATUS_REMOVED,
+                downloadedBytes = 0L,
+                updatedAtEpochMs = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    /**
+     * Safely streams a content:// URI (from SAF file picker or Android Share Sheet) into
+     * app cache while computing its SHA-256 digest without loading the file into RAM.
+     */
+    suspend fun stageContentUriForUpload(uri: Uri): Result<StagedUpload> = withContext(Dispatchers.IO) {
+        runCatching {
+            val filename = resolveDisplayName(uri) ?: "book_${System.currentTimeMillis()}.epub"
+            val ext = filename.substringAfterLast('.', "").lowercase()
+            if (ext !in SUPPORTED_UPLOAD_FORMATS) {
+                error("Unsupported format '.$ext'. Allowed: EPUB, PDF, CBZ, CBR, MOBI, TXT.")
+            }
+
+            val stagingDir = File(context.cacheDir, "upload_staging").apply { mkdirs() }
+            val tempFile = File(stagingDir, "stage_${System.currentTimeMillis()}_${filename.hashCode()}.$ext")
+            val digest = MessageDigest.getInstance("SHA-256")
+            var totalBytes = 0L
+
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                        digest.update(buffer, 0, read)
+                        totalBytes += read
+                    }
+                }
+            } ?: error("Unable to read selected file.")
+
+            if (totalBytes <= 0L) {
+                tempFile.delete()
+                error("Selected file is empty.")
+            }
+
+            val shaHex = digest.digest().joinToString("") { "%02x".format(it) }
+            StagedUpload(
+                cachePath = tempFile.absolutePath,
+                originalFilename = filename,
+                sizeBytes = totalBytes,
+                sha256 = shaHex,
+            )
+        }
+    }
+
+    fun enqueueUpload(staged: StagedUpload) {
+        val input = Data.Builder()
+            .putString(UploadBookWorker.KEY_CACHE_PATH, staged.cachePath)
+            .putString(UploadBookWorker.KEY_FILENAME, staged.originalFilename)
+            .putLong(UploadBookWorker.KEY_SIZE_BYTES, staged.sizeBytes)
+            .putString(UploadBookWorker.KEY_SHA256, staged.sha256)
+            .build()
+
+        val request = OneTimeWorkRequestBuilder<UploadBookWorker>()
+            .setInputData(input)
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build(),
+            )
+            .build()
+
+        WorkManager.getInstance(context).enqueue(request)
+    }
+
+    fun buildExternalOpenIntent(file: File, mimeType: String): Intent {
+        val contentUri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file,
+        )
+        return Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(contentUri, mimeType)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
+    private fun resolveDisplayName(uri: Uri): String? {
+        if (uri.scheme == "content") {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) return c.getString(idx)
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')
+    }
+
+    companion object {
+        const val STATUS_QUEUED = "QUEUED"
+        const val STATUS_DOWNLOADING = "DOWNLOADING"
+        const val STATUS_COMPLETED = "COMPLETED"
+        const val STATUS_FAILED = "FAILED"
+        const val STATUS_REMOVED = "REMOVED"
+        val SUPPORTED_UPLOAD_FORMATS = setOf("epub", "pdf", "cbz", "cbr", "mobi", "txt")
+    }
+}
+
+@HiltWorker
+class DownloadBookWorker @AssistedInject constructor(
+    @Assisted private val appContext: Context,
+    @Assisted params: WorkerParameters,
+    private val api: MythosApiService,
+    @ApiClient private val apiClient: OkHttpClient,
+    @StorageClient private val storageClient: OkHttpClient,
+    private val dao: MythosDao,
+    private val transferManager: TransferManager,
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val bookId = inputData.getLong(KEY_BOOK_ID, 0L)
+        val fileId = inputData.getLong(KEY_FILE_ID, 0L)
+        val format = inputData.getString(KEY_FORMAT).orEmpty()
+        val title = inputData.getString(KEY_TITLE).orEmpty().ifBlank { "Book" }
+        val expectedSha = inputData.getString(KEY_EXPECTED_SHA).orEmpty().lowercase()
+        val declaredTotal = inputData.getLong(KEY_TOTAL_BYTES, 0L)
+        if (bookId <= 0L || fileId <= 0L || format.isBlank()) return Result.failure()
+
+        val targetFile = transferManager.localBookFile(bookId, fileId, format)
+        val partFile = File("${targetFile.absolutePath}.part")
+
+        runCatching { setForeground(buildForegroundInfo(fileId.toInt(), "Downloading $title", 0, 100, true)) }
+
+        return withContext(Dispatchers.IO) {
+            try {
+                val sourceRes = api.fileSource(bookId, fileId)
+                val source = sourceRes.body()
+                if (!sourceRes.isSuccessful || source == null || source.url.isBlank()) {
+                    throw IllegalStateException("Server failed to prepare download URL (HTTP ${sourceRes.code()})")
+                }
+
+                val totalBytes = if (source.size > 0L) source.size else declaredTotal
+                val downloadUrl = if (source.url.startsWith("/")) {
+                    "${MythosApiInterceptor.PLACEHOLDER_BASE_URL.trimEnd('/')}${source.url}"
+                } else {
+                    source.url
+                }
+                val client = if (source.requiresAuth) apiClient else storageClient
+                val request = Request.Builder().url(downloadUrl).get().build()
+
+                dao.upsertDownload(
+                    DownloadEntity(
+                        fileId = fileId,
+                        bookId = bookId,
+                        format = format,
+                        localPath = targetFile.absolutePath,
+                        sha256 = expectedSha,
+                        totalBytes = totalBytes,
+                        downloadedBytes = 0L,
+                        status = TransferManager.STATUS_DOWNLOADING,
+                        errorMessage = null,
+                        updatedAtEpochMs = System.currentTimeMillis(),
+                    ),
+                )
+
+                val digest = MessageDigest.getInstance("SHA-256")
+                var bytesReadTotal = 0L
+                var lastNotifyMs = 0L
+
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException("Download failed with HTTP ${response.code}")
+                    }
+                    val body = response.body ?: throw IllegalStateException("Empty download body")
+                    val contentLength = body.contentLength().takeIf { it > 0L } ?: totalBytes
+
+                    body.byteStream().use { input ->
+                        FileOutputStream(partFile).use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                output.write(buffer, 0, read)
+                                digest.update(buffer, 0, read)
+                                bytesReadTotal += read
+
+                                val now = System.currentTimeMillis()
+                                if (now - lastNotifyMs >= 350L) {
+                                    lastNotifyMs = now
+                                    val pct = if (contentLength > 0L) {
+                                        ((bytesReadTotal * 100) / contentLength).toInt().coerceIn(0, 100)
+                                    } else {
+                                        0
+                                    }
+                                    runCatching {
+                                        setForeground(buildForegroundInfo(fileId.toInt(), "Downloading $title", pct, 100, contentLength <= 0L))
+                                    }
+                                    dao.upsertDownload(
+                                        DownloadEntity(
+                                            fileId = fileId,
+                                            bookId = bookId,
+                                            format = format,
+                                            localPath = targetFile.absolutePath,
+                                            sha256 = expectedSha,
+                                            totalBytes = contentLength,
+                                            downloadedBytes = bytesReadTotal,
+                                            status = TransferManager.STATUS_DOWNLOADING,
+                                            errorMessage = null,
+                                            updatedAtEpochMs = now,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (bytesReadTotal <= 0L) {
+                    throw IllegalStateException("Downloaded file was empty")
+                }
+
+                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                val effectiveExpected = source.sha256.lowercase().ifBlank { expectedSha }
+                if (effectiveExpected.length == 64 && actualSha != effectiveExpected) {
+                    throw IllegalStateException("Downloaded file failed SHA-256 integrity verification")
+                }
+
+                if (targetFile.exists()) targetFile.delete()
+                if (!partFile.renameTo(targetFile)) {
+                    throw IllegalStateException("Unable to finalize downloaded file")
+                }
+
+                dao.upsertDownload(
+                    DownloadEntity(
+                        fileId = fileId,
+                        bookId = bookId,
+                        format = format,
+                        localPath = targetFile.absolutePath,
+                        sha256 = actualSha,
+                        totalBytes = bytesReadTotal,
+                        downloadedBytes = bytesReadTotal,
+                        status = TransferManager.STATUS_COMPLETED,
+                        errorMessage = null,
+                        updatedAtEpochMs = System.currentTimeMillis(),
+                    ),
+                )
+                Result.success()
+            } catch (e: Throwable) {
+                partFile.delete()
+                dao.upsertDownload(
+                    DownloadEntity(
+                        fileId = fileId,
+                        bookId = bookId,
+                        format = format,
+                        localPath = targetFile.absolutePath,
+                        sha256 = expectedSha,
+                        totalBytes = declaredTotal,
+                        downloadedBytes = 0L,
+                        status = TransferManager.STATUS_FAILED,
+                        errorMessage = e.localizedMessage ?: "Download failed",
+                        updatedAtEpochMs = System.currentTimeMillis(),
+                    ),
+                )
+                Result.failure()
+            }
+        }
+    }
+
+    private fun buildForegroundInfo(
+        notificationId: Int,
+        title: String,
+        progress: Int,
+        max: Int,
+        indeterminate: Boolean,
+    ): ForegroundInfo {
+        val notification = NotificationCompat.Builder(appContext, MythosApp.CHANNEL_TRANSFERS)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title)
+            .setOngoing(true)
+            .setSilent(true)
+            .setProgress(max, progress, indeterminate)
+            .build()
+
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(notificationId, notification)
+        }
+    }
+
+    companion object {
+        const val KEY_BOOK_ID = "book_id"
+        const val KEY_FILE_ID = "file_id"
+        const val KEY_FORMAT = "format"
+        const val KEY_TITLE = "title"
+        const val KEY_EXPECTED_SHA = "expected_sha"
+        const val KEY_TOTAL_BYTES = "total_bytes"
+    }
+}
+
+@HiltWorker
+class UploadBookWorker @AssistedInject constructor(
+    @Assisted private val appContext: Context,
+    @Assisted params: WorkerParameters,
+    private val api: MythosApiService,
+    @ApiClient private val apiClient: OkHttpClient,
+    @StorageClient private val storageClient: OkHttpClient,
+    private val syncManager: SyncManager,
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val cachePath = inputData.getString(KEY_CACHE_PATH).orEmpty()
+        val filename = inputData.getString(KEY_FILENAME).orEmpty()
+        val sizeBytes = inputData.getLong(KEY_SIZE_BYTES, 0L)
+        val sha256 = inputData.getString(KEY_SHA256).orEmpty()
+        val file = File(cachePath)
+        if (!file.exists() || filename.isBlank() || sizeBytes <= 0L) {
+            return Result.failure()
+        }
+
+        val notifId = (filename.hashCode() and 0x7FFF) + 50_000
+        runCatching { setForeground(buildForegroundInfo(notifId, "Uploading $filename", 0, true)) }
+
+        var uploadId: String? = null
+        return withContext(Dispatchers.IO) {
+            try {
+                val initRes = api.uploadInit(
+                    UploadInitRequestDto(
+                        filename = filename,
+                        size = sizeBytes,
+                        sha256 = sha256.takeIf { it.length == 64 },
+                    ),
+                )
+                val initBody = initRes.body()
+                if (!initRes.isSuccessful || initBody == null || !initBody.ok || initBody.uploadId.isBlank()) {
+                    throw IllegalStateException(initBody?.error ?: "Upload init failed (HTTP ${initRes.code()})")
+                }
+
+                uploadId = initBody.uploadId
+                val putUrl = if (initBody.uploadUrl.startsWith("/")) {
+                    "${MythosApiInterceptor.PLACEHOLDER_BASE_URL.trimEnd('/')}${initBody.uploadUrl}"
+                } else {
+                    initBody.uploadUrl
+                }
+                val contentType = initBody.headers["Content-Type"] ?: "application/octet-stream"
+                val streamingBody = object : RequestBody() {
+                    override fun contentType() = contentType.toMediaTypeOrNull()
+                    override fun contentLength(): Long = sizeBytes
+                    override fun writeTo(sink: BufferedSink) {
+                        var sent = 0L
+                        var lastNotify = 0L
+                        FileInputStream(file).use { input ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                sink.write(buf, 0, read)
+                                sent += read
+                                val now = System.currentTimeMillis()
+                                if (now - lastNotify >= 400L) {
+                                    lastNotify = now
+                                    val pct = ((sent * 100) / sizeBytes).toInt().coerceIn(0, 100)
+                                    runCatching {
+                                        setForegroundAsync(buildForegroundInfo(notifId, "Uploading $filename", pct, false))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val putReqBuilder = Request.Builder()
+                    .url(putUrl)
+                    .put(streamingBody)
+                initBody.headers.forEach { (k, v) ->
+                    if (!k.equals("Content-Length", ignoreCase = true)) {
+                        putReqBuilder.header(k, v)
+                    }
+                }
+
+                val client = if (initBody.requiresAuth) apiClient else storageClient
+                client.newCall(putReqBuilder.build()).execute().use { putRes ->
+                    if (!putRes.isSuccessful) {
+                        throw IllegalStateException("Storage upload failed (HTTP ${putRes.code})")
+                    }
+                }
+
+                val completeRes = api.uploadComplete(
+                    UploadCompleteRequestDto(
+                        uploadId = initBody.uploadId,
+                        sha256 = sha256.takeIf { it.length == 64 },
+                    ),
+                )
+                val completeBody = completeRes.body()
+                if (!completeRes.isSuccessful || completeBody?.ok != true) {
+                    throw IllegalStateException(completeBody?.error ?: "Upload finalize failed (HTTP ${completeRes.code()})")
+                }
+
+                uploadId = null // Consumed cleanly
+                syncManager.syncNow(forceFull = false)
+                Result.success()
+            } catch (e: Throwable) {
+                uploadId?.let { id ->
+                    runCatching { api.uploadAbort(UploadAbortRequestDto(id)) }
+                }
+                Result.failure(Data.Builder().putString("error", e.localizedMessage ?: "Upload failed").build())
+            } finally {
+                file.delete()
+            }
+        }
+    }
+
+    private fun buildForegroundInfo(
+        notificationId: Int,
+        title: String,
+        progress: Int,
+        indeterminate: Boolean,
+    ): ForegroundInfo {
+        val notification = NotificationCompat.Builder(appContext, MythosApp.CHANNEL_TRANSFERS)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title)
+            .setOngoing(true)
+            .setSilent(true)
+            .setProgress(100, progress, indeterminate)
+            .build()
+
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(notificationId, notification)
+        }
+    }
+
+    companion object {
+        const val KEY_CACHE_PATH = "cache_path"
+        const val KEY_FILENAME = "filename"
+        const val KEY_SIZE_BYTES = "size_bytes"
+        const val KEY_SHA256 = "sha256"
+    }
+}
