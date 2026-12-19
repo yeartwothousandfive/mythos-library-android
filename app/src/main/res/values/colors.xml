@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Mythos Library Brand Kit Palette -->
+    <color name="mythos_golden_ember">#D8A164</color>
+    <color name="mythos_ancient_copper">#9F5437</color>
+    <color name="mythos_mystic_teal">#25424B</color>
+    <color name="mythos_void_night">#141E25</color>
+    <color name="mythos_stone_gray">#6B7280</color>
+    <color name="mythos_parchment">#E5D5B8</color>
+
+    <!-- Light Surface & Accessible Ink Roles -->
+    <color name="mythos_paper_light">#F9F4EC</color>
+    <color name="mythos_golden_ember_dark">#8B5A1F</color>
+    <color name="mythos_on_golden_ember">#241605</color>
+</resources>

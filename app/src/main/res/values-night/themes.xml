@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MythosLibrary" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/mythos_golden_ember</item>
+        <item name="colorOnPrimary">@color/mythos_on_golden_ember</item>
+        <item name="colorSecondary">@color/mythos_ancient_copper</item>
+        <item name="colorTertiary">@color/mythos_mystic_teal</item>
+        <item name="colorOnSurface">@color/mythos_parchment</item>
+        <item name="colorOutline">@color/mythos_stone_gray</item>
+        <item name="android:colorBackground">@color/mythos_void_night</item>
+        <item name="android:windowBackground">@color/mythos_void_night</item>
+    </style>
+</resources>

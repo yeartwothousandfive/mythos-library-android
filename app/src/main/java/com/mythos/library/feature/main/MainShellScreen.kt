@@ -1,6 +1,7 @@
 package com.mythos.library.feature.main
 
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,6 +30,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -63,6 +65,7 @@ import com.mythos.library.core.sync.SyncManager
 import com.mythos.library.core.sync.SyncMappers
 import com.mythos.library.core.transfer.StagedUpload
 import com.mythos.library.core.transfer.TransferManager
+import com.mythos.library.core.ui.components.MythosTopBarBrandTitle
 import com.mythos.library.feature.browse.BrowseScreen
 import com.mythos.library.feature.detail.BookDetailScreen
 import com.mythos.library.feature.downloads.DownloadsScreen
@@ -267,7 +270,13 @@ fun MainShellScreen(
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text(selectedTab.label) },
+                    title = {
+                        if (selectedTab == TopTab.HOME) {
+                            MythosTopBarBrandTitle()
+                        } else {
+                            Text(selectedTab.label)
+                        }
+                    },
                     actions = {
                         IconButton(onClick = { viewModel.sync(forceFull = true) }) {
                             Icon(Icons.Rounded.Refresh, contentDescription = "Sync now")
@@ -275,8 +284,36 @@ fun MainShellScreen(
                         IconButton(onClick = onOpenLogs) {
                             Icon(Icons.Rounded.BugReport, contentDescription = "App logs")
                         }
-                        IconButton(onClick = { viewModel.toggleDynamicColor(session.dynamicColorEnabled) }) {
-                            Icon(Icons.Rounded.Palette, contentDescription = "Toggle Material You color")
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            IconButton(
+                                onClick = {
+                                    val nextEnabled = !session.dynamicColorEnabled
+                                    viewModel.toggleDynamicColor(session.dynamicColorEnabled)
+                                    Toast.makeText(
+                                        context,
+                                        if (nextEnabled) {
+                                            "Material You dynamic color enabled"
+                                        } else {
+                                            "Mythos brand palette enabled"
+                                        },
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Palette,
+                                    contentDescription = if (session.dynamicColorEnabled) {
+                                        "Switch to Mythos brand palette"
+                                    } else {
+                                        "Switch to Material You dynamic color"
+                                    },
+                                    tint = if (session.dynamicColorEnabled) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        LocalContentColor.current
+                                    },
+                                )
+                            }
                         }
                         IconButton(onClick = viewModel::signOut) {
                             Icon(Icons.Rounded.Logout, contentDescription = "Sign out")

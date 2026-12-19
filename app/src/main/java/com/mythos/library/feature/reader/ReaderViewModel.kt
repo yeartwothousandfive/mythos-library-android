@@ -41,10 +41,10 @@ enum class ReaderTheme(
     val bgArgb: Long,
     val fgArgb: Long,
 ) {
-    LIGHT("Paper", "#FAF6F0", "#1E1B18", 0xFFFAF6F0, 0xFF1E1B18),
-    SEPIA("Sepia", "#F4ECD8", "#3B2F23", 0xFFF4ECD8, 0xFF3B2F23),
-    DARK("Dark", "#181614", "#E9E2D9", 0xFF181614, 0xFFE9E2D9),
-    AMOLED("AMOLED", "#000000", "#DCD6CE", 0xFF000000, 0xFFDCD6CE),
+    LIGHT("Paper", "#F9F4EC", "#141E25", 0xFFF9F4EC, 0xFF141E25),
+    SEPIA("Parchment", "#E5D5B8", "#141E25", 0xFFE5D5B8, 0xFF141E25),
+    DARK("Void Night", "#141E25", "#E5D5B8", 0xFF141E25, 0xFFE5D5B8),
+    AMOLED("AMOLED", "#000000", "#E5D5B8", 0xFF000000, 0xFFE5D5B8),
 }
 
 data class ReaderUiState(

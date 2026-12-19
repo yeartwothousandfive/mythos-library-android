@@ -1,9 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.MythosLibrary" parent="Theme.Material3.DayNight.NoActionBar" />
+    <style name="Theme.MythosLibrary" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/mythos_golden_ember_dark</item>
+        <item name="colorSecondary">@color/mythos_ancient_copper</item>
+        <item name="colorTertiary">@color/mythos_mystic_teal</item>
+        <item name="colorOnSurface">@color/mythos_void_night</item>
+        <item name="colorOutline">@color/mythos_stone_gray</item>
+        <item name="android:colorBackground">@color/mythos_paper_light</item>
+        <item name="android:windowBackground">@color/mythos_paper_light</item>
+    </style>
 
     <style name="Theme.MythosLibrary.Splash" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">#161311</item>
+        <item name="windowSplashScreenBackground">@color/mythos_void_night</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
         <item name="postSplashScreenTheme">@style/Theme.MythosLibrary</item>
     </style>

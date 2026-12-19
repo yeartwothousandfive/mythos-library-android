@@ -1,10 +1,146 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#E8B872"
-        android:pathData="M32,30c0,-2.2 1.8,-4 4,-4h15c4.4,0 8.2,2.4 10,6c1.8,-3.6 5.6,-6 10,-6h1c2.2,0 4,1.8 4,4v44c0,2.2 -1.8,4 -4,4H61c-3.5,0 -6.4,1.6 -7,3.5c-0.6,-1.9 -3.5,-3.5 -7,-3.5H36c-2.2,0 -4,-1.8 -4,-4V30zM38,32v40h11c2.4,0 4.5,0.7 6,1.9V38c0,-3.3 -2.7,-6 -6,-6H38zM59,38v35.9c1.5,-1.2 3.6,-1.9 6,-1.9h5V32h-5c-3.3,0 -6,2.7 -6,6z" />
+
+    <!-- Scaled inside the 66dp Android Adaptive Icon & Android 12 SplashScreen safe zone -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.62"
+        android:scaleY="0.62"
+        android:translateY="-0.6">
+
+        <!-- Outer gothic pointed arch (Mystic Teal) -->
+        <path
+            android:pathData="M52.8,18.2 C50.5,22.8 43.0,24.8 36.2,30.2 C31.2,34.2 28.4,38.8 28.4,44.8 L28.4,46.2 L32.5,45.0 C32.5,40.2 34.8,36.5 39.2,33.1 C45.0,28.7 51.0,26.8 52.8,21.8 Z M55.2,18.2 C57.5,22.8 65.0,24.8 71.8,30.2 C76.8,34.2 79.6,38.8 79.6,44.8 L79.6,46.2 L75.5,45.0 C75.5,40.2 73.2,36.5 68.8,33.1 C63.0,28.7 57.0,26.8 55.2,21.8 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="54"
+                    android:endY="66.2"
+                    android:startX="54"
+                    android:startY="18.2"
+                    android:type="linear">
+                    <item
+                        android:color="#FF315662"
+                        android:offset="0" />
+                    <item
+                        android:color="#FF25424B"
+                        android:offset="1" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Arch mullions & inner lancet pillars (Mystic Teal) -->
+        <path
+            android:pathData="M28.4,48.0 C29.8,47.4 31.2,47.4 32.5,48.0 L32.5,65.2 L28.4,64.2 Z M79.6,48.0 C78.2,47.4 76.8,47.4 75.5,48.0 L75.5,65.2 L79.6,64.2 Z M39.8,36.4 C37.4,38.6 35.4,41.2 35.1,44.0 L39.8,44.0 Z M68.2,36.4 C70.6,38.6 72.6,41.2 72.9,44.0 L68.2,44.0 Z M35.0,46.2 C36.5,45.6 38.2,45.6 39.8,46.2 L39.8,66.2 L35.0,65.4 Z M73.0,46.2 C71.5,45.6 69.8,45.6 68.2,46.2 L68.2,66.2 L73.0,65.4 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="54"
+                    android:endY="66.2"
+                    android:startX="54"
+                    android:startY="18.2"
+                    android:type="linear">
+                    <item
+                        android:color="#FF315662"
+                        android:offset="0" />
+                    <item
+                        android:color="#FF25424B"
+                        android:offset="1" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Central four-pointed star (Golden Ember) -->
+        <path
+            android:pathData="M54.0,28.6 C54.3,40.8 55.5,46.7 64.2,47.6 C55.5,48.5 54.4,54.6 54.0,74.2 C53.6,54.6 52.5,48.5 43.8,47.6 C52.5,46.7 53.7,40.8 54.0,28.6 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="54"
+                    android:endY="74.2"
+                    android:startX="54"
+                    android:startY="28.6"
+                    android:type="linear">
+                    <item
+                        android:color="#FFE8BE86"
+                        android:offset="0" />
+                    <item
+                        android:color="#FFD8A164"
+                        android:offset="1" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Open book: top page tier (Golden Ember) -->
+        <path
+            android:pathData="M21.8,67.2 C34.5,67.4 46.6,70.6 54.0,82.6 C61.4,70.6 73.5,67.4 86.2,67.2 L88.4,72.8 C74.2,71.8 62.0,75.0 54.0,86.2 C46.0,75.0 33.8,71.8 19.6,72.8 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="88.4"
+                    android:endY="76"
+                    android:startX="19.6"
+                    android:startY="76"
+                    android:type="linear">
+                    <item
+                        android:color="#FFD8A164"
+                        android:offset="0" />
+                    <item
+                        android:color="#FFE8BE86"
+                        android:offset="0.5" />
+                    <item
+                        android:color="#FFD8A164"
+                        android:offset="1" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Open book: middle page tier (Golden Ember to Ancient Copper) -->
+        <path
+            android:pathData="M18.0,74.8 C32.6,73.6 45.2,77.2 54.0,87.6 C62.8,77.2 75.4,73.6 90.0,74.8 L93.2,80.8 C76.8,77.4 63.8,80.2 54.0,89.2 C44.2,80.2 31.2,77.4 14.8,80.8 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="93.2"
+                    android:endY="82"
+                    android:startX="14.8"
+                    android:startY="82"
+                    android:type="linear">
+                    <item
+                        android:color="#FF9F5437"
+                        android:offset="0" />
+                    <item
+                        android:color="#FFB87246"
+                        android:offset="0.5" />
+                    <item
+                        android:color="#FF9F5437"
+                        android:offset="1" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Open book: bottom cover tier (Ancient Copper) -->
+        <path
+            android:pathData="M13.4,83.2 C29.8,79.4 43.8,82.2 54.0,90.0 C64.2,82.2 78.2,79.4 94.6,83.2 L97.4,86.8 C79.4,82.6 64.8,84.8 54.0,92.2 C43.2,84.8 28.6,82.6 10.6,86.8 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="97.4"
+                    android:endY="86"
+                    android:startX="10.6"
+                    android:startY="86"
+                    android:type="linear">
+                    <item
+                        android:color="#FF743A24"
+                        android:offset="0" />
+                    <item
+                        android:color="#FF9F5437"
+                        android:offset="0.5" />
+                    <item
+                        android:color="#FF743A24"
+                        android:offset="1" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
 </vector>

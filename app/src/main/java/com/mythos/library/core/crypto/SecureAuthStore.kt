@@ -27,7 +27,7 @@ data class AuthSession(
     val deviceName: String = "",
     val expiresAt: String = "",
     val biometricLockEnabled: Boolean = false,
-    val dynamicColorEnabled: Boolean = true,
+    val dynamicColorEnabled: Boolean = false,
     val lastSyncUtc: String? = null,
 ) {
     val isAuthenticated: Boolean
@@ -58,7 +58,7 @@ class SecureAuthStore @Inject constructor(
             deviceName = prefs[KEY_DEVICE_NAME].orEmpty(),
             expiresAt = prefs[KEY_EXPIRES_AT].orEmpty(),
             biometricLockEnabled = prefs[KEY_BIOMETRIC_ENABLED] ?: false,
-            dynamicColorEnabled = prefs[KEY_DYNAMIC_COLOR] ?: true,
+            dynamicColorEnabled = prefs[KEY_DYNAMIC_COLOR] ?: false,
             lastSyncUtc = prefs[KEY_LAST_SYNC_UTC],
         )
     }

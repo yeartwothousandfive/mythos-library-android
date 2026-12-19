@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Star
@@ -37,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
 import com.mythos.library.core.database.BookEntity
+import com.mythos.library.core.ui.components.MythosEmblem
 
 fun resolveCoverUrl(serverUrl: String, coverPath: String?): String? {
     if (coverPath.isNullOrBlank() || serverUrl.isBlank()) return null
@@ -87,11 +87,10 @@ private fun CoverPlaceholder(title: String) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.AutoStories,
+            MythosEmblem(
+                size = 34.dp,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
-                modifier = Modifier.size(28.dp),
             )
             Text(
                 text = title,
