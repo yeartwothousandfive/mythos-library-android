@@ -32,6 +32,15 @@
 -dontwarn com.google.re2j.**
 -dontwarn org.jspecify.**
 
+# Sherpa-ONNX offline neural TTS JNI bridge
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+
+# Apache Commons Compress optional codec classes
+-dontwarn org.apache.commons.compress.**
+-dontwarn org.tukaani.xz.**
+-dontwarn com.github.luben.zstd.**
+-dontwarn org.brotli.dec.**
+
 # OkHttp / Okio optional platform classes
 -dontwarn okhttp3.**
 -dontwarn okio.**

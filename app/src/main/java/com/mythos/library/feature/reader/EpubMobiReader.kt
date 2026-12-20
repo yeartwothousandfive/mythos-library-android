@@ -80,6 +80,7 @@ import com.mythos.library.feature.reader.engine.NativeBookLoader
 import com.mythos.library.feature.reader.engine.RichText
 import com.mythos.library.feature.reader.engine.TextRole
 import com.mythos.library.feature.reader.engine.VisibleTextSlice
+import com.mythos.library.feature.reader.tts.SpokenTextSpan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -111,6 +112,7 @@ private data class ParsedPosition(
     val cfi: String?,
     val sectionIndex: Int?,
     val fraction: Double?,
+    val anchor: String? = null,
 )
 
 private data class OpenedBookState(
@@ -124,11 +126,16 @@ private fun parsePositionJson(raw: String?): ParsedPosition? {
     val cfi = (obj["cfi"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
     val sectionIndex = (obj["sectionIndex"] as? JsonPrimitive)?.intOrNull
     val fraction = (obj["fraction"] as? JsonPrimitive)?.doubleOrNull
-    return ParsedPosition(cfi, sectionIndex, fraction)
+    val anchor = (obj["anchor"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+    return ParsedPosition(cfi, sectionIndex, fraction, anchor)
 }
 
 private fun resolveLocator(content: BookContent, rawJson: String?): Locator {
     val parsed = parsePositionJson(rawJson) ?: return Locator(0, 0, 0)
+    if (!parsed.anchor.isNullOrBlank() && parsed.sectionIndex != null && parsed.sectionIndex in content.chapters.indices) {
+        val block = content.blockForAnchor(parsed.sectionIndex, parsed.anchor) ?: 0
+        return Locator(parsed.sectionIndex, block, 0)
+    }
     return BookLocations.resolvePosition(
         content = content,
         cfi = parsed.cfi,
@@ -175,7 +182,10 @@ fun EpubMobiReaderView(
     fontSizeSp: Int,
     continuousScroll: Boolean = false,
     highlights: List<AnnotationEntity> = emptyList(),
+    activeSpokenSpan: SpokenTextSpan? = null,
     chromeVisible: Boolean = true,
+    onBookLoaded: (BookContent) -> Unit = {},
+    onLocatorChanged: (Locator) -> Unit = {},
     onRelocate: (positionJson: String, percent: Double, label: String) -> Unit,
     onCenterTap: () -> Unit,
     onJumpConsumed: () -> Unit,
@@ -189,6 +199,8 @@ fun EpubMobiReaderView(
     var loadError by remember(localFile.absolutePath) { mutableStateOf<String?>(null) }
     val bookRef = remember(localFile.absolutePath) { AtomicReference<NativeBook?>(null) }
     val currentInitialPosition by rememberUpdatedState(initialPositionJson)
+    val currentOnBookLoaded by rememberUpdatedState(onBookLoaded)
+    val currentOnLocatorChanged by rememberUpdatedState(onLocatorChanged)
 
     LaunchedEffect(localFile.absolutePath) {
         loadError = null
@@ -206,6 +218,8 @@ fun EpubMobiReaderView(
             bookRef.set(opened)
             openedBook = null
             openedState = OpenedBookState(opened.content, startLocator)
+            currentOnBookLoaded(opened.content)
+            currentOnLocatorChanged(startLocator)
             onLog(
                 LogLevel.INFO,
                 "Opened native ${opened.content.format} book ($filename): " +
@@ -255,6 +269,7 @@ fun EpubMobiReaderView(
                 var anchorLocator by remember(loaded.content) { mutableStateOf(loaded.initialLocator) }
                 val onModePosition: (Locator, String, Double, String) -> Unit = { locator, json, percent, label ->
                     anchorLocator = locator
+                    currentOnLocatorChanged(locator)
                     currentOnRelocate(json, percent, label)
                 }
                 if (continuousScroll) {
@@ -265,6 +280,7 @@ fun EpubMobiReaderView(
                         theme = theme,
                         fontSizeSp = fontSizeSp,
                         highlights = highlights,
+                        activeSpokenSpan = activeSpokenSpan,
                         chromeVisible = chromeVisible,
                         onPosition = onModePosition,
                         onJumpConsumed = { currentOnJumpConsumed() },
@@ -282,6 +298,7 @@ fun EpubMobiReaderView(
                         theme = theme,
                         fontSizeSp = fontSizeSp,
                         highlights = highlights,
+                        activeSpokenSpan = activeSpokenSpan,
                         chromeVisible = chromeVisible,
                         onPosition = onModePosition,
                         onJumpConsumed = { currentOnJumpConsumed() },
@@ -608,6 +625,7 @@ private fun PaginatedBookReader(
     theme: ReaderTheme,
     fontSizeSp: Int,
     highlights: List<AnnotationEntity>,
+    activeSpokenSpan: SpokenTextSpan?,
     chromeVisible: Boolean,
     onPosition: (Locator, String, Double, String) -> Unit,
     onJumpConsumed: () -> Unit,
@@ -1038,6 +1056,7 @@ private fun PaginatedBookReader(
                                             theme = theme,
                                             bitmapCache = bitmapCache,
                                             chapterHighlights = chapterHighlights,
+                                            activeSpokenSpan = activeSpokenSpan,
                                             onHighlightClick = { currentOnHighlightClick(it) },
                                         )
                                     }
@@ -1073,6 +1092,7 @@ private fun PaginatedPageContent(
     theme: ReaderTheme,
     bitmapCache: LruCache<String, Bitmap>,
     chapterHighlights: Map<Int, List<HighlightSpan>>,
+    activeSpokenSpan: SpokenTextSpan?,
     onHighlightClick: (Long) -> Unit,
 ) {
     Box(
@@ -1094,6 +1114,7 @@ private fun PaginatedPageContent(
                 theme = theme,
                 bitmapCache = bitmapCache,
                 blockHighlights = emptyList(),
+                spokenRange = null,
                 onHighlightClick = onHighlightClick,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -1103,12 +1124,18 @@ private fun PaginatedPageContent(
                 verticalArrangement = Arrangement.spacedBy(PARAGRAPH_SPACING_DP.dp),
             ) {
                 for (item in page.items) {
+                    val spokenRange = activeSpokenSpan?.takeIf {
+                        it.chapterIndex == page.startLocator.chapter &&
+                            it.blockIndex == item.blockIndex &&
+                            it.charEnd > it.charStart
+                    }?.let { it.charStart until it.charEnd }
                     PageItemView(
                         item = item,
                         content = content,
                         theme = theme,
                         bitmapCache = bitmapCache,
                         blockHighlights = chapterHighlights[item.blockIndex].orEmpty(),
+                        spokenRange = spokenRange,
                         onHighlightClick = onHighlightClick,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -1125,18 +1152,20 @@ private fun PageItemView(
     theme: ReaderTheme,
     bitmapCache: LruCache<String, Bitmap>,
     blockHighlights: List<HighlightSpan>,
+    spokenRange: IntRange?,
     onHighlightClick: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     when (item) {
         is PageItem.Text -> {
-            val displayText = remember(item.slice.annotated, item.slice.charStart, blockHighlights, theme) {
+            val displayText = remember(item.slice.annotated, item.slice.charStart, blockHighlights, spokenRange, theme) {
                 applyHighlightsToAnnotatedString(
                     source = item.slice.annotated,
                     sliceCharStart = item.slice.charStart,
                     spans = blockHighlights,
                     theme = theme,
                     onHighlightClick = onHighlightClick,
+                    spokenRange = spokenRange,
                 )
             }
             BasicText(
@@ -1209,6 +1238,7 @@ private fun ContinuousScrollBookReader(
     theme: ReaderTheme,
     fontSizeSp: Int,
     highlights: List<AnnotationEntity>,
+    activeSpokenSpan: SpokenTextSpan?,
     chromeVisible: Boolean,
     onPosition: (Locator, String, Double, String) -> Unit,
     onJumpConsumed: () -> Unit,
@@ -1501,13 +1531,19 @@ private fun ContinuousScrollBookReader(
                                             )
                                         }
                                         val blockSpans = chapterSpans[entry.block].orEmpty()
-                                        val displayText = remember(annotated, blockSpans, theme) {
+                                        val spokenRange = activeSpokenSpan?.takeIf {
+                                            it.chapterIndex == entry.chapter &&
+                                                it.blockIndex == entry.block &&
+                                                it.charEnd > it.charStart
+                                        }?.let { it.charStart until it.charEnd }
+                                        val displayText = remember(annotated, blockSpans, spokenRange, theme) {
                                             applyHighlightsToAnnotatedString(
                                                 source = annotated,
                                                 sliceCharStart = 0,
                                                 spans = blockSpans,
                                                 theme = theme,
                                                 onHighlightClick = { currentOnHighlightClick(it) },
+                                                spokenRange = spokenRange,
                                             )
                                         }
                                         val style = remember(block, fontSizeSp, theme.fgArgb) {

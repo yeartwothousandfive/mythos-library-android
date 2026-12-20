@@ -1,11 +1,13 @@
 package com.mythos.library.feature.reader
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mythos.library.core.annotations.AnnotationHelpers
 import com.mythos.library.core.annotations.AnnotationRepository
 import com.mythos.library.core.annotations.AnnotationType
 import com.mythos.library.core.annotations.HighlightColor
+import com.mythos.library.core.crypto.SecureAuthStore
 import com.mythos.library.core.database.AnnotationEntity
 import com.mythos.library.core.database.BookEntity
 import com.mythos.library.core.database.BookFileEntity
@@ -19,7 +21,17 @@ import com.mythos.library.core.network.SaveProgressRequestDto
 import com.mythos.library.core.network.SaveProgressResponseDto
 import com.mythos.library.core.sync.SyncManager
 import com.mythos.library.core.transfer.TransferManager
+import com.mythos.library.feature.reader.engine.BookContent
+import com.mythos.library.feature.reader.engine.Locator
+import com.mythos.library.feature.reader.engine.ReaderChapterItem
+import com.mythos.library.feature.reader.engine.ReaderTocBuilder
+import com.mythos.library.feature.reader.tts.NarratorBookSource
+import com.mythos.library.feature.reader.tts.NarratorController
+import com.mythos.library.feature.reader.tts.NarratorUiState
+import com.mythos.library.feature.reader.tts.VoiceModelRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,6 +64,7 @@ enum class ReaderTheme(
 data class ReaderUiState(
     val isLoading: Boolean = true,
     val error: String? = null,
+    val serverUrl: String = "",
     val book: BookEntity? = null,
     val file: BookFileEntity? = null,
     val localFile: File? = null,
@@ -68,12 +81,30 @@ data class ReaderUiState(
     val bookmarks: List<AnnotationEntity> = emptyList(),
     val highlights: List<AnnotationEntity> = emptyList(),
     val notes: List<AnnotationEntity> = emptyList(),
+    val chapters: List<ReaderChapterItem> = emptyList(),
+    val activeChapterIndex: Int = -1,
+    val totalPages: Int = 0,
+    val currentPageIndex: Int = 0,
     val isSavingAnnotation: Boolean = false,
     val statusNotice: String? = null,
     val jumpPositionJson: String? = null,
 ) {
     val totalAnnotationsCount: Int
         get() = bookmarks.size + highlights.size + notes.size
+
+    val canGoPrevChapter: Boolean
+        get() = when {
+            chapters.isNotEmpty() -> activeChapterIndex > 0
+            totalPages > 1 -> currentPageIndex > 0
+            else -> false
+        }
+
+    val canGoNextChapter: Boolean
+        get() = when {
+            chapters.isNotEmpty() -> activeChapterIndex in 0 until chapters.lastIndex
+            totalPages > 1 -> currentPageIndex in 0 until (totalPages - 1)
+            else -> false
+        }
 
     val isNearCurrentBookmark: Boolean
         get() = bookmarks.any { bm ->
@@ -87,11 +118,14 @@ data class ReaderUiState(
 
 @HiltViewModel
 class ReaderViewModel @Inject constructor(
+    @ApplicationContext appContext: Context,
     private val dao: MythosDao,
     private val api: MythosApiService,
+    private val authStore: SecureAuthStore,
     private val annotationRepository: AnnotationRepository,
     private val syncManager: SyncManager,
     val transferManager: TransferManager,
+    val voiceModelRepository: VoiceModelRepository,
     private val json: Json,
     private val logger: AppLogger,
 ) : ViewModel() {
@@ -99,17 +133,51 @@ class ReaderViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(ReaderUiState())
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
 
+    val narrator: NarratorController = NarratorController(
+        context = appContext,
+        scope = viewModelScope,
+        voiceRepository = voiceModelRepository,
+        logger = logger,
+        onSyncPosition = { posJson, percent, label, jumpReader ->
+            onPositionChanged(posJson, percent, label)
+            if (jumpReader) {
+                _uiState.update { it.copy(jumpPositionJson = posJson) }
+            }
+        },
+    )
+
+    val narratorState: StateFlow<NarratorUiState> = narrator.state
+
     private var saveJob: Job? = null
     private var annotationsJob: Job? = null
+    private var loadedBookContent: BookContent? = null
+    private var currentLocator: Locator? = null
+    private var currentTxtParagraphIndex: Int = 0
+
+    override fun onCleared() {
+        narrator.release()
+        super.onCleared()
+    }
+
+    fun onReaderDisposed() {
+        flushProgressNow()
+        narrator.stopAndClose()
+    }
 
     fun load(bookId: Long, fileId: Long, initialTargetPositionJson: String? = null) {
         annotationsJob?.cancel()
+        narrator.detachBook()
+        loadedBookContent = null
+        currentLocator = null
+        currentTxtParagraphIndex = 0
         // This ViewModel is Activity-scoped and reused across reader sessions: drop the previous
         // book's state (file, position, annotations) so its renderer never flashes for the new book.
         // Reader appearance preferences are kept.
+        val serverUrl = authStore.snapshotServerUrl()
         _uiState.update {
             ReaderUiState(
                 isLoading = true,
+                serverUrl = serverUrl,
                 theme = it.theme,
                 fontSizeSp = it.fontSizeSp,
                 continuousScroll = it.continuousScroll,
@@ -239,6 +307,153 @@ class ReaderViewModel @Inject constructor(
         if (!AnnotationHelpers.isJumpablePosition(annotation.positionJson)) return
         val pos = annotation.positionJson ?: return
         _uiState.update { it.copy(jumpPositionJson = pos) }
+    }
+
+    // -------------------------------------------------------------------------
+    // Table of Contents, Progress Scrubber & Audiobook Listen Mode
+    // -------------------------------------------------------------------------
+
+    fun onReflowableBookLoaded(content: BookContent) {
+        loadedBookContent = content
+        val tocItems = ReaderTocBuilder.build(content)
+        val activeIdx = currentLocator?.let { loc ->
+            ReaderTocBuilder.activeItemIndex(tocItems, loc, content)
+        } ?: if (tocItems.isNotEmpty()) 0 else -1
+        narrator.attachBook(NarratorBookSource.Reflowable(content))
+        _uiState.update {
+            it.copy(
+                chapters = tocItems,
+                activeChapterIndex = activeIdx,
+            )
+        }
+    }
+
+    fun onReflowableLocatorChanged(locator: Locator) {
+        currentLocator = locator
+        val state = _uiState.value
+        val activeIdx = ReaderTocBuilder.activeItemIndex(state.chapters, locator, loadedBookContent)
+        if (activeIdx != state.activeChapterIndex) {
+            _uiState.update { it.copy(activeChapterIndex = activeIdx) }
+        }
+    }
+
+    fun onTxtBookLoaded(paragraphs: List<String>) {
+        val title = _uiState.value.book?.title ?: "Text Book"
+        narrator.attachBook(NarratorBookSource.PlainText(paragraphs, title))
+        _uiState.update { it.copy(totalPages = paragraphs.size) }
+    }
+
+    fun onPageMetaUpdated(totalPages: Int, currentIndex: Int) {
+        currentTxtParagraphIndex = currentIndex
+        _uiState.update {
+            it.copy(
+                totalPages = totalPages,
+                currentPageIndex = currentIndex,
+            )
+        }
+    }
+
+    fun jumpToChapter(item: ReaderChapterItem) {
+        val jumpJson = ReaderTocBuilder.encodeTocJumpJson(item)
+        _uiState.update { it.copy(jumpPositionJson = jumpJson) }
+        if (narrator.state.value.isActive) {
+            narrator.jumpToChapter(item.chapterIndex, item.anchor)
+        }
+    }
+
+    fun jumpToPrevChapter() {
+        val state = _uiState.value
+        if (state.chapters.isNotEmpty()) {
+            val loc = currentLocator ?: Locator(0, 0, 0)
+            val prev = ReaderTocBuilder.previousTarget(state.chapters, loc, loadedBookContent)
+                ?: state.chapters.getOrNull(state.activeChapterIndex - 1)
+                ?: return
+            jumpToChapter(prev)
+            return
+        }
+        val format = state.file?.format?.lowercase() ?: return
+        if (state.totalPages > 1 && state.currentPageIndex > 0) {
+            jumpToFixedPage(format, state.currentPageIndex - 1, state.totalPages)
+        }
+    }
+
+    fun jumpToNextChapter() {
+        val state = _uiState.value
+        if (state.chapters.isNotEmpty()) {
+            val loc = currentLocator ?: Locator(0, 0, 0)
+            val next = ReaderTocBuilder.nextTarget(state.chapters, loc, loadedBookContent)
+                ?: state.chapters.getOrNull(state.activeChapterIndex + 1)
+                ?: return
+            jumpToChapter(next)
+            return
+        }
+        val format = state.file?.format?.lowercase() ?: return
+        if (state.totalPages > 1 && state.currentPageIndex < state.totalPages - 1) {
+            jumpToFixedPage(format, state.currentPageIndex + 1, state.totalPages)
+        }
+    }
+
+    fun jumpToScrubFraction(fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f).toDouble()
+        val content = loadedBookContent
+        if (content != null) {
+            val jumpJson = ReaderTocBuilder.encodeFractionJumpJson(content, clamped)
+            _uiState.update { it.copy(jumpPositionJson = jumpJson) }
+            return
+        }
+        val state = _uiState.value
+        val format = state.file?.format?.lowercase() ?: return
+        if (state.totalPages > 0) {
+            val targetIdx = ((state.totalPages - 1) * clamped).roundToInt().coerceIn(0, state.totalPages - 1)
+            jumpToFixedPage(format, targetIdx, state.totalPages)
+        }
+    }
+
+    fun previewLabelForScrubFraction(fraction: Float): String {
+        val clamped = fraction.coerceIn(0f, 1f).toDouble()
+        val state = _uiState.value
+        val content = loadedBookContent
+        if (content != null) {
+            return ReaderTocBuilder.labelForFraction(content, state.chapters, clamped)
+        }
+        if (state.totalPages > 0) {
+            val targetIdx = ((state.totalPages - 1) * clamped).roundToInt().coerceIn(0, state.totalPages - 1)
+            val unit = if (state.file?.format?.equals("txt", ignoreCase = true) == true) "Para" else "Page"
+            return "$unit ${targetIdx + 1} / ${state.totalPages}"
+        }
+        return state.currentLabel
+    }
+
+    fun openAudiobookListenMode() {
+        val state = _uiState.value
+        val format = state.file?.format?.lowercase()
+        val startLocator = when {
+            loadedBookContent != null -> currentLocator ?: Locator(0, 0, 0)
+            format == "txt" -> Locator(0, currentTxtParagraphIndex.coerceAtLeast(0), 0)
+            else -> {
+                _uiState.update { it.copy(statusNotice = "Listen mode is available for EPUB, MOBI, AZW3, and TXT books.") }
+                return
+            }
+        }
+        if (narrator.state.value.isActive) {
+            if (!narrator.state.value.isPlaying) {
+                narrator.play()
+            }
+        } else {
+            narrator.openAtLocator(startLocator, startPlaying = true)
+        }
+    }
+
+    private fun jumpToFixedPage(format: String, targetIndex: Int, totalCount: Int) {
+        val safeIdx = targetIndex.coerceIn(0, (totalCount - 1).coerceAtLeast(0))
+        val fraction = if (totalCount > 1) safeIdx.toDouble() / (totalCount - 1) else 1.0
+        val posJson = when (format) {
+            "pdf" -> """{"page":${safeIdx + 1},"zoom":1.0}"""
+            "cbz" -> """{"index":$safeIdx,"fraction":$fraction}"""
+            "txt" -> """{"paraIndex":$safeIdx,"fraction":$fraction}"""
+            else -> return
+        }
+        _uiState.update { it.copy(jumpPositionJson = posJson) }
     }
 
     fun findHighlightById(highlightId: Long): AnnotationEntity? =

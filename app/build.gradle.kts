@@ -115,6 +115,12 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.biometric)
     implementation(libs.jsoup)
+    implementation(libs.commons.compress)
+    implementation(libs.sherpa.onnx) {
+        artifact {
+            type = "aar"
+        }
+    }
     implementation(libs.google.material)
 
     implementation(platform(libs.androidx.compose.bom))

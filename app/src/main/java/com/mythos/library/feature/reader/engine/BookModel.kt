@@ -26,6 +26,20 @@ class BookContent(
     val totalWeight: Long = chapterWeights.sum().coerceAtLeast(1L)
     private val chapterStartWeights: List<Long> = chapterWeights.runningFold(0L) { acc, w -> acc + w }
 
+    /** Estimated whole-book start fraction (0..1) for [chapterIndex] without triggering lazy HTML parsing. */
+    fun chapterStartFraction(chapterIndex: Int): Double {
+        if (chapters.isEmpty()) return 0.0
+        val clamped = chapterIndex.coerceIn(0, chapters.lastIndex)
+        return (chapterStartWeights[clamped].toDouble() / totalWeight.toDouble()).coerceIn(0.0, 1.0)
+    }
+
+    /** Estimated chapter index corresponding to a whole-book fraction (0..1) without parsing chapters. */
+    fun chapterIndexForFraction(fraction: Double): Int {
+        if (chapters.isEmpty()) return 0
+        val target = fraction.coerceIn(0.0, 1.0) * totalWeight.toDouble()
+        return chapterStartWeights.indexOfLast { it.toDouble() <= target }.coerceIn(0, chapters.lastIndex)
+    }
+
     fun loadResource(key: String): ByteArray? = runCatching { resources.load(key) }.getOrNull()
 
     fun blockForAnchor(chapterIndex: Int, anchor: String?): Int? {

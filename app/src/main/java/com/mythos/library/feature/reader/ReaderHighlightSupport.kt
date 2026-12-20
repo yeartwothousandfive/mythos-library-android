@@ -60,6 +60,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mythos.library.core.annotations.HighlightColor
+import com.mythos.library.core.ui.theme.MythosPalette
 import com.mythos.library.feature.reader.engine.HighlightSpan
 
 /**
@@ -94,14 +95,34 @@ fun applyHighlightsToAnnotatedString(
     spans: List<HighlightSpan>,
     theme: ReaderTheme,
     onHighlightClick: (Long) -> Unit,
+    spokenRange: IntRange? = null,
 ): AnnotatedString {
-    if (spans.isEmpty() || source.isEmpty()) return source
+    if (source.isEmpty()) return source
     val sliceCharEnd = sliceCharStart + source.length
     val overlapping = spans.filter { it.end > sliceCharStart && it.start < sliceCharEnd }
-    if (overlapping.isEmpty()) return source
+    val hasSpokenOverlap = spokenRange != null &&
+        spokenRange.first < sliceCharEnd &&
+        spokenRange.last >= sliceCharStart
+    if (overlapping.isEmpty() && !hasSpokenOverlap) return source
+
+    val spokenBg = when (theme) {
+        ReaderTheme.DARK, ReaderTheme.AMOLED -> MythosPalette.GoldenEmber.copy(alpha = 0.28f)
+        ReaderTheme.LIGHT, ReaderTheme.SEPIA -> MythosPalette.AncientCopper.copy(alpha = 0.22f)
+    }
 
     return buildAnnotatedString {
         append(source)
+        if (hasSpokenOverlap && spokenRange != null) {
+            val localStart = (spokenRange.first - sliceCharStart).coerceIn(0, source.length)
+            val localEnd = ((spokenRange.last + 1) - sliceCharStart).coerceIn(localStart, source.length)
+            if (localEnd > localStart) {
+                addStyle(
+                    style = SpanStyle(background = spokenBg),
+                    start = localStart,
+                    end = localEnd,
+                )
+            }
+        }
         for (span in overlapping) {
             val localStart = (span.start - sliceCharStart).coerceIn(0, source.length)
             val localEnd = (span.end - sliceCharStart).coerceIn(localStart, source.length)

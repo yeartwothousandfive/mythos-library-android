@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import com.mythos.library.core.database.AnnotationEntity
 import com.mythos.library.core.logging.LogLevel
 import com.mythos.library.feature.reader.engine.HighlightAnchorEngine
+import com.mythos.library.feature.reader.tts.SpokenTextSpan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.sync.Mutex
@@ -133,6 +134,7 @@ fun PdfBookReaderView(
     initialPositionJson: String?,
     jumpPositionJson: String?,
     theme: ReaderTheme,
+    onPageMeta: (totalPages: Int, currentIndex: Int) -> Unit = { _, _ -> },
     onRelocate: (positionJson: String, percent: Double, label: String) -> Unit,
     onCenterTap: () -> Unit,
     onJumpConsumed: () -> Unit,
@@ -194,6 +196,7 @@ fun PdfBookReaderView(
         snapshotFlow { pagerState.currentPage }.distinctUntilChanged().collect { idx ->
             val pageNum = idx + 1
             val pct = if (pageCount > 1) (idx.toDouble() / (pageCount - 1)) * 100.0 else 100.0
+            onPageMeta(pageCount, idx)
             onRelocate("""{"page":$pageNum,"zoom":1.0}""", pct, "Page $pageNum / $pageCount")
         }
     }
@@ -308,6 +311,7 @@ fun CbzBookReaderView(
     jumpPositionJson: String?,
     rtl: Boolean,
     theme: ReaderTheme,
+    onPageMeta: (totalPages: Int, currentIndex: Int) -> Unit = { _, _ -> },
     onRelocate: (positionJson: String, percent: Double, label: String) -> Unit,
     onCenterTap: () -> Unit,
     onJumpConsumed: () -> Unit,
@@ -370,6 +374,7 @@ fun CbzBookReaderView(
     LaunchedEffect(pagerState, entryNames.size) {
         snapshotFlow { pagerState.currentPage }.distinctUntilChanged().collect { idx ->
             val fraction = if (entryNames.size > 1) idx.toDouble() / (entryNames.size - 1) else 1.0
+            onPageMeta(entryNames.size, idx)
             onRelocate(
                 """{"index":$idx,"fraction":$fraction}""",
                 fraction * 100.0,
@@ -435,7 +440,10 @@ fun TxtBookReaderView(
     theme: ReaderTheme,
     fontSizeSp: Int,
     highlights: List<AnnotationEntity> = emptyList(),
+    activeSpokenSpan: SpokenTextSpan? = null,
     chromeVisible: Boolean = true,
+    onTxtLoaded: (List<String>) -> Unit = {},
+    onPageMeta: (totalPages: Int, currentIndex: Int) -> Unit = { _, _ -> },
     onRelocate: (positionJson: String, percent: Double, label: String) -> Unit,
     onCenterTap: () -> Unit,
     onJumpConsumed: () -> Unit,
@@ -447,6 +455,7 @@ fun TxtBookReaderView(
 ) {
     var paragraphs by remember(localFile.absolutePath) { mutableStateOf<List<String>>(emptyList()) }
     var loaded by remember(localFile.absolutePath) { mutableStateOf(false) }
+    val currentOnTxtLoaded by rememberUpdatedState(onTxtLoaded)
 
     LaunchedEffect(localFile.absolutePath) {
         paragraphs = withContext(Dispatchers.IO) {
@@ -463,6 +472,7 @@ fun TxtBookReaderView(
             onLog(LogLevel.DEBUG, "Loaded TXT book (${parsed.size} paragraphs)", null)
             parsed
         }
+        currentOnTxtLoaded(paragraphs)
         loaded = true
     }
 
@@ -527,6 +537,7 @@ fun TxtBookReaderView(
     LaunchedEffect(listState, paragraphs.size) {
         snapshotFlow { listState.firstVisibleItemIndex }.distinctUntilChanged().collect { paraIdx ->
             val fraction = if (paragraphs.size > 1) paraIdx.toDouble() / (paragraphs.size - 1) else 1.0
+            onPageMeta(paragraphs.size, paraIdx)
             onRelocate(
                 """{"paraIndex":$paraIdx,"fraction":$fraction}""",
                 fraction * 100.0,
@@ -566,13 +577,17 @@ fun TxtBookReaderView(
                 ) {
                     itemsIndexed(paragraphs) { idx, para ->
                         val paraSpans = highlightsByPara[idx].orEmpty()
-                        val displayText = remember(para, paraSpans, theme) {
+                        val spokenRange = activeSpokenSpan?.takeIf {
+                            it.blockIndex == idx && it.charEnd > it.charStart
+                        }?.let { it.charStart until it.charEnd }
+                        val displayText = remember(para, paraSpans, spokenRange, theme) {
                             applyHighlightsToAnnotatedString(
                                 source = AnnotatedString(para),
                                 sliceCharStart = 0,
                                 spans = paraSpans,
                                 theme = theme,
                                 onHighlightClick = { currentOnHighlightClick(it) },
+                                spokenRange = spokenRange,
                             )
                         }
                         BasicText(
