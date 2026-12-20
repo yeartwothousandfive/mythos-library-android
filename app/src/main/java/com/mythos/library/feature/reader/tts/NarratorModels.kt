@@ -237,6 +237,9 @@ data class NarratorUiState(
     val sleepRemainingMs: Long? = null,
     val errorMessage: String? = null,
 ) {
+    val shouldKeepScreenAwake: Boolean
+        get() = isActive && (isPlaying || isPreparing)
+
     val activeSpokenSpan: SpokenTextSpan?
         get() {
             if (!isActive) return null

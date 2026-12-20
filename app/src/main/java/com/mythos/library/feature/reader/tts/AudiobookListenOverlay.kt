@@ -60,6 +60,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -77,6 +78,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -119,6 +121,17 @@ fun AudiobookListenOverlay(
     onStopAndClose: () -> Unit,
 ) {
     val isDark = theme == ReaderTheme.DARK || theme == ReaderTheme.AMOLED
+    val view = LocalView.current
+    val keepAwake = state.shouldKeepScreenAwake
+    DisposableEffect(view, keepAwake) {
+        val previousKeepScreenOn = view.keepScreenOn
+        if (keepAwake) {
+            view.keepScreenOn = true
+        }
+        onDispose {
+            view.keepScreenOn = previousKeepScreenOn
+        }
+    }
     val pageBg = Color(theme.bgArgb)
     val inkColor = Color(theme.fgArgb)
     val accentColor = if (isDark) MythosPalette.GoldenEmber else MythosPalette.AncientCopper

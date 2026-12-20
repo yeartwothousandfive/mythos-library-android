@@ -4,6 +4,7 @@ import com.mythos.library.feature.reader.engine.Block
 import com.mythos.library.feature.reader.engine.Locator
 import com.mythos.library.feature.reader.engine.RichText
 import com.mythos.library.feature.reader.tts.NarratorPassageExtractor
+import com.mythos.library.feature.reader.tts.NarratorUiState
 import com.mythos.library.feature.reader.tts.NarratorVoiceCatalog
 import com.mythos.library.feature.reader.tts.VoiceArchiveExtractor
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
@@ -152,6 +153,15 @@ class NarratorEngineTest {
     fun inspectInstalledDirReturnsNullWhenEmpty() {
         val emptyDir = tempFolder.newFolder("empty")
         assertNull(VoiceArchiveExtractor.inspectInstalledDir(emptyDir))
+    }
+
+    @Test
+    fun keepsScreenAwakeOnlyWhileNarratorIsActiveAndRunning() {
+        assertEquals(false, NarratorUiState(isActive = false, isPlaying = false, isPreparing = false).shouldKeepScreenAwake)
+        assertEquals(false, NarratorUiState(isActive = false, isPlaying = true, isPreparing = false).shouldKeepScreenAwake)
+        assertEquals(false, NarratorUiState(isActive = true, isPlaying = false, isPreparing = false).shouldKeepScreenAwake)
+        assertEquals(true, NarratorUiState(isActive = true, isPlaying = true, isPreparing = false).shouldKeepScreenAwake)
+        assertEquals(true, NarratorUiState(isActive = true, isPlaying = false, isPreparing = true).shouldKeepScreenAwake)
     }
 
     private fun buildTarBz2(files: Map<String, ByteArray>): ByteArray {
