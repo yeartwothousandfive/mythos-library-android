@@ -5,8 +5,9 @@ import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,12 +24,18 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,11 +47,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -59,6 +72,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mythos.library.core.logging.LogLevel
+import com.mythos.library.core.ui.theme.MythosPalette
 import com.mythos.library.feature.reader.engine.Block
 import com.mythos.library.feature.reader.engine.BookContent
 import com.mythos.library.feature.reader.engine.BookLocations
@@ -72,6 +86,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -87,16 +103,21 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Fully native Jetpack Compose EPUB / MOBI / AZW3 reader.
  *
- * Replaces the previous foliate-js WebView: books are parsed by the pure-JVM engine
- * ([NativeBookLoader]) and rendered with Compose text, a paginated [HorizontalPager] (tap zones +
- * swipe) or an optional continuous-scroll [LazyColumn]. Reading positions serialize to the same
- * `{ cfi, sectionIndex, fraction }` JSON used by the Mythos Library web reader.
+ * Books open immediately using lazy per-chapter EPUB parsing and chapter-windowed pagination so
+ * only the active chapter is parsed and laid out on open while adjacent chapters pre-paginate in
+ * the background. Both paginated and continuous-scroll modes support native long-press word and
+ * passage selection without interfering with page-turn gestures.
  */
 
 private data class ParsedPosition(
     val cfi: String?,
     val sectionIndex: Int?,
     val fraction: Double?,
+)
+
+private data class OpenedBookState(
+    val content: BookContent,
+    val initialLocator: Locator,
 )
 
 private fun parsePositionJson(raw: String?): ParsedPosition? {
@@ -135,6 +156,44 @@ private class BitmapMemoryCache(maxKilobytes: Int) : LruCache<String, Bitmap>(ma
 
 private fun newBitmapCache(): LruCache<String, Bitmap> = BitmapMemoryCache(32 * 1024)
 
+private fun readerTextSelectionColors(theme: ReaderTheme): TextSelectionColors = when (theme) {
+    ReaderTheme.DARK, ReaderTheme.AMOLED -> TextSelectionColors(
+        handleColor = MythosPalette.GoldenEmber,
+        backgroundColor = MythosPalette.GoldenEmber.copy(alpha = 0.35f),
+    )
+    ReaderTheme.LIGHT, ReaderTheme.SEPIA -> TextSelectionColors(
+        handleColor = MythosPalette.AncientCopper,
+        backgroundColor = MythosPalette.GoldenEmber.copy(alpha = 0.42f),
+    )
+}
+
+/**
+ * Recognizes a quick, stationary tap without interfering with [SelectionContainer] long-press word
+ * selection, selection handle dragging, or dismissing an active selection.
+ */
+private fun Modifier.readerTapGesture(
+    key: Any?,
+    textToolbar: TextToolbar,
+    onTap: (xFraction: Float) -> Unit,
+): Modifier = pointerInput(key, textToolbar) {
+    awaitEachGesture {
+        val down = awaitFirstDown(
+            requireUnconsumed = false,
+            pass = PointerEventPass.Initial,
+        )
+        val hadSelection = textToolbar.status == TextToolbarStatus.Shown
+        val up = waitForUpOrCancellation(pass = PointerEventPass.Main)
+        if (up != null && !up.isConsumed && !hadSelection && textToolbar.status != TextToolbarStatus.Shown) {
+            val distance = (up.position - down.position).getDistance()
+            val duration = up.uptimeMillis - down.uptimeMillis
+            if (distance <= viewConfiguration.touchSlop && duration < viewConfiguration.longPressTimeoutMillis) {
+                val width = size.width.toFloat().coerceAtLeast(1f)
+                onTap(up.position.x / width)
+            }
+        }
+    }
+}
+
 @Composable
 fun EpubMobiReaderView(
     localFile: File,
@@ -150,24 +209,27 @@ fun EpubMobiReaderView(
     onLog: (LogLevel, String, Throwable?) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
-    var content by remember(localFile.absolutePath) { mutableStateOf<BookContent?>(null) }
+    var openedState by remember(localFile.absolutePath) { mutableStateOf<OpenedBookState?>(null) }
     var loadError by remember(localFile.absolutePath) { mutableStateOf<String?>(null) }
     val bookRef = remember(localFile.absolutePath) { AtomicReference<NativeBook?>(null) }
+    val currentInitialPosition by rememberUpdatedState(initialPositionJson)
 
     LaunchedEffect(localFile.absolutePath) {
         loadError = null
-        content = null
+        openedState = null
         bookRef.getAndSet(null)?.let { old -> runCatching { old.close() } }
         var openedBook: NativeBook? = null
         try {
-            withContext(Dispatchers.IO) {
-                openedBook = NativeBookLoader.open(localFile)
+            val (opened, startLocator) = withContext(Dispatchers.IO) {
+                val book = NativeBookLoader.open(localFile)
+                openedBook = book
+                val initial = resolveLocator(book.content, currentInitialPosition)
+                book to initial
             }
-            val opened = openedBook ?: error("Book parser returned no handle")
             ensureActive()
             bookRef.set(opened)
             openedBook = null
-            content = opened.content
+            openedState = OpenedBookState(opened.content, startLocator)
             onLog(
                 LogLevel.INFO,
                 "Opened native ${opened.content.format} book ($filename): " +
@@ -201,7 +263,7 @@ fun EpubMobiReaderView(
             .background(Color(theme.bgArgb)),
         contentAlignment = Alignment.Center,
     ) {
-        val loaded = content
+        val loaded = openedState
         when {
             loadError != null -> {
                 Text(
@@ -214,17 +276,14 @@ fun EpubMobiReaderView(
                 CircularProgressIndicator(color = Color(theme.fgArgb))
             }
             else -> {
-                val startLocator = remember(loaded, initialPositionJson) {
-                    resolveLocator(loaded, initialPositionJson)
-                }
-                var anchorLocator by remember(loaded) { mutableStateOf(startLocator) }
+                var anchorLocator by remember(loaded.content) { mutableStateOf(loaded.initialLocator) }
                 val onModePosition: (Locator, String, Double, String) -> Unit = { locator, json, percent, label ->
                     anchorLocator = locator
                     currentOnRelocate(json, percent, label)
                 }
                 if (continuousScroll) {
                     ContinuousScrollBookReader(
-                        content = loaded,
+                        content = loaded.content,
                         initialLocator = anchorLocator,
                         jumpPositionJson = jumpPositionJson,
                         theme = theme,
@@ -236,7 +295,7 @@ fun EpubMobiReaderView(
                     )
                 } else {
                     PaginatedBookReader(
-                        content = loaded,
+                        content = loaded.content,
                         initialLocator = anchorLocator,
                         jumpPositionJson = jumpPositionJson,
                         theme = theme,
@@ -253,7 +312,7 @@ fun EpubMobiReaderView(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Paginated mode
+// Paginated mode (lazy chapter-windowed pagination)
 // ---------------------------------------------------------------------------------------------
 
 private data class PageTextSlice(
@@ -277,6 +336,52 @@ private data class ReaderPage(
     val items: List<PageItem>,
 )
 
+private sealed interface WindowPage {
+    data class Content(val page: ReaderPage) : WindowPage
+    data class ChapterEdge(val atEnd: Boolean) : WindowPage
+}
+
+private data class PaginationLayoutKey(
+    val widthPx: Int,
+    val heightPx: Int,
+    val fontSizeSp: Int,
+    val density: Float,
+    val fontScale: Float,
+)
+
+private sealed interface NavigationTarget {
+    data class ToLocator(val locator: Locator) : NavigationTarget
+    data class ToChapterStart(val chapterIndex: Int) : NavigationTarget
+    data class ToChapterEnd(val chapterIndex: Int) : NavigationTarget
+}
+
+private data class PagerSession(
+    val id: Int,
+    val chapterIndex: Int,
+    val pages: List<ReaderPage>,
+    val initialPageInChapter: Int,
+    val prevSlotPresent: Boolean,
+    val nextSlotPresent: Boolean,
+) {
+    val contentOffset: Int get() = if (prevSlotPresent) 1 else 0
+    val totalWindowPages: Int get() = pages.size + (if (prevSlotPresent) 1 else 0) + (if (nextSlotPresent) 1 else 0)
+    val initialPagerIndex: Int get() = (contentOffset + initialPageInChapter).coerceIn(0, (totalWindowPages - 1).coerceAtLeast(0))
+
+    fun windowPageAt(pagerIndex: Int): WindowPage? {
+        if (prevSlotPresent && pagerIndex == 0) return WindowPage.ChapterEdge(atEnd = true)
+        val contentIndex = pagerIndex - contentOffset
+        if (contentIndex in pages.indices) return WindowPage.Content(pages[contentIndex])
+        if (nextSlotPresent && pagerIndex == contentOffset + pages.size) return WindowPage.ChapterEdge(atEnd = false)
+        return null
+    }
+}
+
+private data class BlockStyleKey(
+    val role: TextRole,
+    val headingLevel: Int,
+    val align: com.mythos.library.feature.reader.engine.TextAlign,
+)
+
 private const val PAGE_HORIZONTAL_PADDING_DP = 22
 private const val PAGE_TOP_PADDING_DP = 64
 private const val PAGE_BOTTOM_PADDING_DP = 56
@@ -284,28 +389,34 @@ private const val PARAGRAPH_SPACING_DP = 10
 private const val RULE_HEIGHT_DP = 24
 private const val INDENT_STEP_DP = 14
 private const val MAX_IMAGE_DIMENSION_PX = 1600
+private const val CHAPTER_PAGE_CACHE_SIZE = 24
+private const val SCROLL_LOAD_AHEAD_THRESHOLD = 12
+private const val SCROLL_LOAD_BEHIND_THRESHOLD = 4
 
-private fun RichText.toAnnotatedString(): AnnotatedString = buildAnnotatedString {
-    append(text)
-    for (link in links) {
-        val start = link.start.coerceIn(0, text.length)
-        val end = link.end.coerceIn(start, text.length)
-        if (start < end) addStyle(SpanStyle(textDecoration = TextDecoration.Underline), start, end)
-    }
-    for (styleRange in styles) {
-        val span = when (styleRange.style) {
-            InlineStyle.BOLD -> SpanStyle(fontWeight = FontWeight.Bold)
-            InlineStyle.ITALIC -> SpanStyle(fontStyle = FontStyle.Italic)
-            InlineStyle.UNDERLINE -> SpanStyle(textDecoration = TextDecoration.Underline)
-            InlineStyle.STRIKE -> SpanStyle(textDecoration = TextDecoration.LineThrough)
-            InlineStyle.SUPERSCRIPT -> SpanStyle(baselineShift = BaselineShift.Superscript)
-            InlineStyle.SUBSCRIPT -> SpanStyle(baselineShift = BaselineShift.Subscript)
-            InlineStyle.MONOSPACE -> SpanStyle(fontFamily = FontFamily.Monospace)
-            InlineStyle.SMALL -> null
-        } ?: continue
-        val start = styleRange.start.coerceIn(0, text.length)
-        val end = styleRange.end.coerceIn(start, text.length)
-        if (start < end) addStyle(span, start, end)
+private fun RichText.toAnnotatedString(): AnnotatedString {
+    if (styles.isEmpty() && links.isEmpty()) return AnnotatedString(text)
+    return buildAnnotatedString {
+        append(text)
+        for (link in links) {
+            val start = link.start.coerceIn(0, text.length)
+            val end = link.end.coerceIn(start, text.length)
+            if (start < end) addStyle(SpanStyle(textDecoration = TextDecoration.Underline), start, end)
+        }
+        for (styleRange in styles) {
+            val span = when (styleRange.style) {
+                InlineStyle.BOLD -> SpanStyle(fontWeight = FontWeight.Bold)
+                InlineStyle.ITALIC -> SpanStyle(fontStyle = FontStyle.Italic)
+                InlineStyle.UNDERLINE -> SpanStyle(textDecoration = TextDecoration.Underline)
+                InlineStyle.STRIKE -> SpanStyle(textDecoration = TextDecoration.LineThrough)
+                InlineStyle.SUPERSCRIPT -> SpanStyle(baselineShift = BaselineShift.Superscript)
+                InlineStyle.SUBSCRIPT -> SpanStyle(baselineShift = BaselineShift.Subscript)
+                InlineStyle.MONOSPACE -> SpanStyle(fontFamily = FontFamily.Monospace)
+                InlineStyle.SMALL -> null
+            } ?: continue
+            val start = styleRange.start.coerceIn(0, text.length)
+            val end = styleRange.end.coerceIn(start, text.length)
+            if (start < end) addStyle(span, start, end)
+        }
     }
 }
 
@@ -313,6 +424,7 @@ private fun sliceAnnotated(source: AnnotatedString, start: Int, end: Int): Annot
     if (start <= 0 && end >= source.length) return source
     val safeStart = start.coerceIn(0, source.length)
     val safeEnd = end.coerceIn(safeStart, source.length)
+    if (source.spanStyles.isEmpty()) return AnnotatedString(source.text.substring(safeStart, safeEnd))
     return buildAnnotatedString {
         append(source.text.substring(safeStart, safeEnd))
         for (range in source.spanStyles) {
@@ -354,7 +466,6 @@ private fun blockTextStyle(block: Block.Text, baseSizeSp: Int): TextStyle {
 }
 
 private class PageAccumulator(
-    private val chapterIndex: Int,
     private val paragraphSpacingPx: Float,
 ) {
     val items = ArrayList<PageItem>()
@@ -378,107 +489,103 @@ private class PageAccumulator(
     }
 }
 
-private suspend fun paginateBook(
-    content: BookContent,
-    textMeasurer: androidx.compose.ui.text.TextMeasurer,
+private suspend fun paginateChapter(
+    chapterIndex: Int,
+    blocks: List<Block>,
+    textMeasurer: TextMeasurer,
     widthPx: Int,
     heightPx: Int,
     fontSizeSp: Int,
     density: Density,
 ): List<ReaderPage> {
-    if (widthPx <= 0 || heightPx <= 0) return emptyList()
+    if (widthPx <= 0 || heightPx <= 0 || blocks.isEmpty()) return emptyList()
     val paragraphSpacingPx = with(density) { PARAGRAPH_SPACING_DP.dp.toPx() }
     val ruleHeightPx = with(density) { RULE_HEIGHT_DP.dp.toPx() }
     val indentStepPx = with(density) { INDENT_STEP_DP.dp.toPx() }
+    val styleCache = HashMap<BlockStyleKey, TextStyle>()
     val pages = ArrayList<ReaderPage>()
-    var chapterIndex = 0
-    var current = PageAccumulator(chapterIndex, paragraphSpacingPx)
+    var current = PageAccumulator(paragraphSpacingPx)
 
     fun flush() {
         current.build()?.let(pages::add)
-        current = PageAccumulator(chapterIndex, paragraphSpacingPx)
+        current = PageAccumulator(paragraphSpacingPx)
     }
 
-    for (chapter in content.chapters) {
+    for ((blockIndex, block) in blocks.withIndex()) {
         currentCoroutineContext().ensureActive()
-        if (current.items.isNotEmpty()) flush()
-        chapterIndex = chapter.index
-        for ((blockIndex, block) in chapter.blocks.withIndex()) {
-            currentCoroutineContext().ensureActive()
-            when (block) {
-                is Block.Text -> {
-                    val annotated = block.text.toAnnotatedString()
-                    if (annotated.isEmpty()) continue
-                    val style = blockTextStyle(block, fontSizeSp)
-                    val indentPx = (block.indent * indentStepPx).toInt()
-                    val textWidth = (widthPx - indentPx).coerceAtLeast(1)
-                    val layout = textMeasurer.measure(
-                        text = annotated,
-                        style = style,
-                        constraints = Constraints(maxWidth = textWidth),
-                    )
-                    val lineCount = layout.lineCount
-                    var line = 0
-                    while (line < lineCount) {
-                        currentCoroutineContext().ensureActive()
-                        val spacing = if (current.items.isEmpty()) 0f else paragraphSpacingPx
-                        val available = heightPx - current.usedHeight - spacing
-                        if (available <= 0f) {
-                            if (current.items.isNotEmpty()) {
-                                flush()
-                                continue
-                            }
-                        }
-                        val lineTop = layout.getLineTop(line)
-                        var endLine = line + 1
-                        while (endLine < lineCount) {
-                            val bottom = layout.getLineBottom(endLine)
-                            if (bottom - lineTop <= available) endLine++ else break
-                        }
-                        val firstLineHeight = layout.getLineBottom(line) - lineTop
-                        if (endLine == line + 1 && firstLineHeight > available && current.items.isNotEmpty()) {
-                            flush()
-                            continue
-                        }
-                        val charStart = layout.getLineStart(line).coerceIn(0, annotated.length)
-                        var charEnd = layout.getLineEnd(endLine - 1).coerceIn(charStart, annotated.length)
-                        if (charEnd <= charStart) charEnd = minOf(annotated.length, charStart + 1)
-                        val sliceHeight = layout.getLineBottom(endLine - 1) - lineTop
-                        val item = PageItem.Text(
-                            slice = PageTextSlice(
-                                annotated = sliceAnnotated(annotated, charStart, charEnd),
-                                style = style,
-                                role = block.role,
-                                align = style.textAlign,
-                                indent = block.indent,
-                            ),
-                            blockIndex = blockIndex,
-                        )
-                        current.add(item, sliceHeight, Locator(chapter.index, blockIndex, charStart))
-                        line = endLine
-                        if (line < lineCount) flush()
-                    }
+        when (block) {
+            is Block.Text -> {
+                val annotated = block.text.toAnnotatedString()
+                if (annotated.isEmpty()) continue
+                val style = styleCache.getOrPut(BlockStyleKey(block.role, block.headingLevel, block.align)) {
+                    blockTextStyle(block, fontSizeSp)
                 }
-                is Block.Image -> {
-                    if (current.items.isNotEmpty()) flush()
-                    current.add(
-                        PageItem.Image(block.key, block.alt, blockIndex),
-                        heightPx.toFloat(),
-                        Locator(chapter.index, blockIndex, 0),
+                val indentPx = (block.indent * indentStepPx).toInt()
+                val textWidth = (widthPx - indentPx).coerceAtLeast(1)
+                val layout = textMeasurer.measure(
+                    text = annotated,
+                    style = style,
+                    constraints = Constraints(maxWidth = textWidth),
+                )
+                val lineCount = layout.lineCount
+                var line = 0
+                while (line < lineCount) {
+                    currentCoroutineContext().ensureActive()
+                    val spacing = if (current.items.isEmpty()) 0f else paragraphSpacingPx
+                    val available = heightPx - current.usedHeight - spacing
+                    if (available <= 0f && current.items.isNotEmpty()) {
+                        flush()
+                        continue
+                    }
+                    val lineTop = layout.getLineTop(line)
+                    var endLine = line + 1
+                    while (endLine < lineCount) {
+                        val bottom = layout.getLineBottom(endLine)
+                        if (bottom - lineTop <= available) endLine++ else break
+                    }
+                    val firstLineHeight = layout.getLineBottom(line) - lineTop
+                    if (endLine == line + 1 && firstLineHeight > available && current.items.isNotEmpty()) {
+                        flush()
+                        continue
+                    }
+                    val charStart = layout.getLineStart(line).coerceIn(0, annotated.length)
+                    var charEnd = layout.getLineEnd(endLine - 1).coerceIn(charStart, annotated.length)
+                    if (charEnd <= charStart) charEnd = minOf(annotated.length, charStart + 1)
+                    val sliceHeight = layout.getLineBottom(endLine - 1) - lineTop
+                    val item = PageItem.Text(
+                        slice = PageTextSlice(
+                            annotated = sliceAnnotated(annotated, charStart, charEnd),
+                            style = style,
+                            role = block.role,
+                            align = style.textAlign,
+                            indent = block.indent,
+                        ),
+                        blockIndex = blockIndex,
                     )
+                    current.add(item, sliceHeight, Locator(chapterIndex, blockIndex, charStart))
+                    line = endLine
+                    if (line < lineCount) flush()
+                }
+            }
+            is Block.Image -> {
+                if (current.items.isNotEmpty()) flush()
+                current.add(
+                    PageItem.Image(block.key, block.alt, blockIndex),
+                    heightPx.toFloat(),
+                    Locator(chapterIndex, blockIndex, 0),
+                )
+                flush()
+            }
+            is Block.Rule -> {
+                val spacing = if (current.items.isEmpty()) 0f else paragraphSpacingPx
+                if (current.items.isNotEmpty() && current.usedHeight + spacing + ruleHeightPx > heightPx) {
                     flush()
                 }
-                is Block.Rule -> {
-                    val spacing = if (current.items.isEmpty()) 0f else paragraphSpacingPx
-                    if (current.items.isNotEmpty() && current.usedHeight + spacing + ruleHeightPx > heightPx) {
-                        flush()
-                    }
-                    current.add(
-                        PageItem.Rule(blockIndex),
-                        ruleHeightPx,
-                        Locator(chapter.index, blockIndex, 0),
-                    )
-                }
+                current.add(
+                    PageItem.Rule(blockIndex),
+                    ruleHeightPx,
+                    Locator(chapterIndex, blockIndex, 0),
+                )
             }
         }
     }
@@ -529,28 +636,56 @@ private fun PaginatedBookReader(
         val contentHeightPx = with(density) {
             (maxHeight - (PAGE_TOP_PADDING_DP + PAGE_BOTTOM_PADDING_DP).dp).coerceAtLeast(0.dp).roundToPx()
         }
-        val textMeasurer = rememberTextMeasurer()
+        val layoutKey = PaginationLayoutKey(
+            widthPx = contentWidthPx,
+            heightPx = contentHeightPx,
+            fontSizeSp = fontSizeSp,
+            density = density.density,
+            fontScale = density.fontScale,
+        )
+        val textMeasurer = rememberTextMeasurer(cacheSize = 0)
         val paginationMutex = remember { Mutex() }
         val bitmapCache = remember(content) { newBitmapCache() }
+        val chapterCache = remember(content, layoutKey) { LruCache<Int, List<ReaderPage>>(CHAPTER_PAGE_CACHE_SIZE) }
         val coroutineScope = rememberCoroutineScope()
+        val textToolbar = LocalTextToolbar.current
+        val focusManager = LocalFocusManager.current
+        val selectionColors = remember(theme) { readerTextSelectionColors(theme) }
         val currentOnLog by rememberUpdatedState(onLog)
         val currentOnJumpConsumed by rememberUpdatedState(onJumpConsumed)
+        val currentOnPosition by rememberUpdatedState(onPosition)
+        val currentOnCenterTap by rememberUpdatedState(onCenterTap)
 
-        var pages by remember(content) { mutableStateOf<List<ReaderPage>?>(null) }
-        var paginationError by remember(content) { mutableStateOf<String?>(null) }
-        var pageGeneration by remember(content) { mutableIntStateOf(0) }
+        var session by remember(content, layoutKey) { mutableStateOf<PagerSession?>(null) }
+        var resolvedPrevChapter by remember(content, layoutKey) { mutableStateOf<Int?>(null) }
+        var resolvedNextChapter by remember(content, layoutKey) { mutableStateOf<Int?>(null) }
+        var cacheRevision by remember(content, layoutKey) { mutableIntStateOf(0) }
+        var nextSessionId by remember(content, layoutKey) { mutableIntStateOf(0) }
+        var pendingNavigation by remember(content) {
+            mutableStateOf<NavigationTarget>(NavigationTarget.ToLocator(initialLocator))
+        }
+        var loadRequestNonce by remember(content) { mutableIntStateOf(0) }
+        var currentPageInChapter by remember(content, layoutKey) { mutableIntStateOf(0) }
+        var isPagerScrolling by remember(content, layoutKey) { mutableStateOf(false) }
+        var emptyBook by remember(content, layoutKey) { mutableStateOf(false) }
+        var paginationError by remember(content, layoutKey) { mutableStateOf<String?>(null) }
 
-        LaunchedEffect(content, contentWidthPx, contentHeightPx, fontSizeSp, density.density) {
-            if (contentWidthPx <= 0 || contentHeightPx <= 0) {
-                pages = emptyList()
-                return@LaunchedEffect
-            }
-            pages = null
-            paginationError = null
-            val computed: List<ReaderPage>? = try {
+        suspend fun ensureChapterPaginated(chapterIndex: Int): List<ReaderPage> {
+            chapterCache.get(chapterIndex)?.let { return it }
+            val chapter = content.chapters.getOrNull(chapterIndex) ?: return emptyList()
+            val blocks = withContext(Dispatchers.IO) { chapter.blocks }
+            val computed = try {
                 withContext(Dispatchers.Default) {
                     paginationMutex.withLock {
-                        paginateBook(content, textMeasurer, contentWidthPx, contentHeightPx, fontSizeSp, density)
+                        paginateChapter(
+                            chapterIndex = chapter.index,
+                            blocks = blocks,
+                            textMeasurer = textMeasurer,
+                            widthPx = layoutKey.widthPx,
+                            heightPx = layoutKey.heightPx,
+                            fontSizeSp = layoutKey.fontSizeSp,
+                            density = density,
+                        )
                     }
                 }
             } catch (err: CancellationException) {
@@ -558,72 +693,156 @@ private fun PaginatedBookReader(
             } catch (err: Throwable) {
                 currentOnLog(
                     LogLevel.WARN,
-                    "Background pagination failed, retrying on main thread: ${err.localizedMessage ?: err.javaClass.simpleName}",
+                    "Background pagination failed for section ${chapter.index}, retrying on main thread: " +
+                        (err.localizedMessage ?: err.javaClass.simpleName),
                     err,
                 )
-                try {
-                    paginationMutex.withLock {
-                        paginateBook(content, textMeasurer, contentWidthPx, contentHeightPx, fontSizeSp, density)
-                    }
-                } catch (err2: CancellationException) {
-                    throw err2
-                } catch (err2: Throwable) {
-                    val message = err2.localizedMessage ?: err2.javaClass.simpleName
-                    paginationError = "Could not lay out book: $message"
-                    currentOnLog(LogLevel.ERROR, "Pagination failed: $message", err2)
-                    null
+                paginationMutex.withLock {
+                    paginateChapter(
+                        chapterIndex = chapter.index,
+                        blocks = blocks,
+                        textMeasurer = textMeasurer,
+                        widthPx = layoutKey.widthPx,
+                        heightPx = layoutKey.heightPx,
+                        fontSizeSp = layoutKey.fontSizeSp,
+                        density = density,
+                    )
                 }
             }
-            if (computed != null) {
-                pages = computed
-                pageGeneration += 1
-            }
+            chapterCache.put(chapterIndex, computed)
+            cacheRevision += 1
+            return computed
         }
 
-        val pageCount = pages?.size ?: 0
-        val pagerState = rememberPagerState(initialPage = 0) { pageCount }
+        suspend fun findNonEmptyChapterForward(startIndex: Int): Pair<Int, List<ReaderPage>>? {
+            for (idx in startIndex until content.chapters.size) {
+                val pages = ensureChapterPaginated(idx)
+                if (pages.isNotEmpty()) return idx to pages
+            }
+            return null
+        }
 
-        var currentLocator by remember(content) { mutableStateOf(initialLocator) }
-        var pendingJump by remember(content) { mutableStateOf<Locator?>(null) }
-        var jumpNonce by remember(content) { mutableIntStateOf(0) }
-        var readyPages by remember(content) { mutableStateOf<List<ReaderPage>?>(null) }
+        suspend fun findNonEmptyChapterBackward(startIndex: Int): Pair<Int, List<ReaderPage>>? {
+            for (idx in startIndex downTo 0) {
+                val pages = ensureChapterPaginated(idx)
+                if (pages.isNotEmpty()) return idx to pages
+            }
+            return null
+        }
 
         LaunchedEffect(content, jumpPositionJson) {
             if (!jumpPositionJson.isNullOrBlank()) {
-                pendingJump = resolveLocator(content, jumpPositionJson)
-                jumpNonce += 1
-            }
-        }
-
-        LaunchedEffect(pages, pageGeneration, jumpNonce) {
-            val pageList = pages ?: return@LaunchedEffect
-            if (pageList.isEmpty()) {
-                readyPages = pageList
-                return@LaunchedEffect
-            }
-            readyPages = null
-            val jump = pendingJump
-            val target = jump ?: currentLocator
-            pagerState.scrollToPage(pageForLocator(pageList, target))
-            currentLocator = target
-            readyPages = pageList
-            if (jump != null) {
-                pendingJump = null
+                val target = withContext(Dispatchers.IO) { resolveLocator(content, jumpPositionJson) }
+                pendingNavigation = NavigationTarget.ToLocator(target)
+                loadRequestNonce += 1
                 currentOnJumpConsumed()
             }
         }
 
-        LaunchedEffect(pages, readyPages) {
-            val pageList = pages ?: return@LaunchedEffect
-            if (readyPages !== pageList || pageList.isEmpty()) return@LaunchedEffect
-            snapshotFlow { pagerState.settledPage }.collect { pageIndex ->
-                val page = pageList.getOrNull(pageIndex) ?: return@collect
-                currentLocator = page.startLocator
-                emitPosition(content, page.startLocator, onPosition)
+        // Load only the target chapter first so the book opens immediately, then pre-paginate neighbors.
+        LaunchedEffect(content, layoutKey, loadRequestNonce) {
+            if (layoutKey.widthPx <= 0 || layoutKey.heightPx <= 0) return@LaunchedEffect
+            if (content.chapters.isEmpty()) {
+                emptyBook = true
+                session = null
+                return@LaunchedEffect
+            }
+            paginationError = null
+            emptyBook = false
+            try {
+                val target = pendingNavigation
+                val requestedChapter = when (target) {
+                    is NavigationTarget.ToLocator -> target.locator.chapter
+                    is NavigationTarget.ToChapterStart -> target.chapterIndex
+                    is NavigationTarget.ToChapterEnd -> target.chapterIndex
+                }.coerceIn(0, content.chapters.lastIndex)
+
+                val directPages = ensureChapterPaginated(requestedChapter)
+                val (resolvedChapter, pages, fallbackUsed) = when {
+                    directPages.isNotEmpty() -> Triple(requestedChapter, directPages, false)
+                    target is NavigationTarget.ToChapterEnd -> {
+                        val backward = findNonEmptyChapterBackward(requestedChapter - 1)
+                            ?: findNonEmptyChapterForward(requestedChapter + 1)
+                        if (backward != null) Triple(backward.first, backward.second, true) else Triple(-1, emptyList(), true)
+                    }
+                    else -> {
+                        val forward = findNonEmptyChapterForward(requestedChapter + 1)
+                            ?: findNonEmptyChapterBackward(requestedChapter - 1)
+                        if (forward != null) Triple(forward.first, forward.second, true) else Triple(-1, emptyList(), true)
+                    }
+                }
+
+                if (resolvedChapter < 0 || pages.isEmpty()) {
+                    emptyBook = true
+                    session = null
+                    return@LaunchedEffect
+                }
+
+                val targetPage = when {
+                    target is NavigationTarget.ToChapterEnd -> pages.lastIndex
+                    fallbackUsed || target is NavigationTarget.ToChapterStart -> 0
+                    target is NavigationTarget.ToLocator -> pageForLocator(pages, target.locator)
+                    else -> 0
+                }.coerceIn(0, pages.lastIndex)
+
+                currentPageInChapter = targetPage
+                resolvedPrevChapter = (resolvedChapter - 1).takeIf { it >= 0 }
+                resolvedNextChapter = (resolvedChapter + 1).takeIf { it < content.chapters.size }
+                nextSessionId += 1
+                session = PagerSession(
+                    id = nextSessionId,
+                    chapterIndex = resolvedChapter,
+                    pages = pages,
+                    initialPageInChapter = targetPage,
+                    prevSlotPresent = resolvedChapter > 0,
+                    nextSlotPresent = resolvedChapter < content.chapters.lastIndex,
+                )
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: Throwable) {
+                val message = err.localizedMessage ?: err.javaClass.simpleName
+                paginationError = "Could not lay out book: $message"
+                currentOnLog(LogLevel.ERROR, "Pagination failed: $message", err)
             }
         }
 
-        val pageList = pages
+        // Pre-paginate adjacent non-empty chapters in the background for seamless chapter turns.
+        val activeChapterIndex = session?.chapterIndex
+        LaunchedEffect(content, layoutKey, activeChapterIndex) {
+            val chapterIdx = activeChapterIndex ?: return@LaunchedEffect
+            try {
+                val nextMatch = findNonEmptyChapterForward(chapterIdx + 1)
+                resolvedNextChapter = nextMatch?.first
+                val prevMatch = findNonEmptyChapterBackward(chapterIdx - 1)
+                resolvedPrevChapter = prevMatch?.first
+
+                // If all chapters on one side turned out empty, trim the unreachable edge slot once idle.
+                val currentSession = session ?: return@LaunchedEffect
+                if (currentSession.chapterIndex != chapterIdx) return@LaunchedEffect
+                val needPrevTrim = currentSession.prevSlotPresent && prevMatch == null
+                val needNextTrim = currentSession.nextSlotPresent && nextMatch == null
+                if ((needPrevTrim || needNextTrim) && !isPagerScrolling) {
+                    nextSessionId += 1
+                    session = currentSession.copy(
+                        id = nextSessionId,
+                        initialPageInChapter = currentPageInChapter.coerceIn(0, currentSession.pages.lastIndex),
+                        prevSlotPresent = prevMatch != null,
+                        nextSlotPresent = nextMatch != null,
+                    )
+                }
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: Throwable) {
+                currentOnLog(
+                    LogLevel.WARN,
+                    "Background neighbor pagination failed around section $chapterIdx: " +
+                        (err.localizedMessage ?: err.javaClass.simpleName),
+                    err,
+                )
+            }
+        }
+
+        val activeSession = session
         when {
             paginationError != null -> {
                 Text(
@@ -632,52 +851,156 @@ private fun PaginatedBookReader(
                     modifier = Modifier.padding(24.dp),
                 )
             }
-            pageList == null -> {
-                CircularProgressIndicator(color = Color(theme.fgArgb))
-            }
-            pageList.isEmpty() -> {
+            emptyBook -> {
                 Text(
                     text = "This book has no readable content.",
                     color = Color(theme.fgArgb),
                     modifier = Modifier.padding(24.dp),
                 )
             }
+            activeSession == null -> {
+                CircularProgressIndicator(color = Color(theme.fgArgb))
+            }
             else -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(pageList.size) {
-                            detectTapGestures { offset ->
-                                val width = size.width.toFloat()
+                key(activeSession.id) {
+                    val pagerState = rememberPagerState(initialPage = activeSession.initialPagerIndex) {
+                        activeSession.totalWindowPages
+                    }
+
+                    LaunchedEffect(pagerState) {
+                        snapshotFlow { pagerState.isScrollInProgress }.collect { scrolling ->
+                            isPagerScrolling = scrolling
+                            if (scrolling) focusManager.clearFocus()
+                        }
+                    }
+
+                    LaunchedEffect(pagerState) {
+                        snapshotFlow { pagerState.currentPage }.drop(1).collect {
+                            focusManager.clearFocus()
+                        }
+                    }
+
+                    LaunchedEffect(pagerState, activeSession) {
+                        snapshotFlow { pagerState.settledPage }.collect { settledIndex ->
+                            when (val windowPage = activeSession.windowPageAt(settledIndex)) {
+                                is WindowPage.Content -> {
+                                    currentPageInChapter = (settledIndex - activeSession.contentOffset)
+                                        .coerceIn(0, activeSession.pages.lastIndex)
+                                    pendingNavigation = NavigationTarget.ToLocator(windowPage.page.startLocator)
+                                    emitPosition(content, windowPage.page.startLocator, currentOnPosition)
+                                }
+                                is WindowPage.ChapterEdge -> {
+                                    val targetChapter = if (windowPage.atEnd) resolvedPrevChapter else resolvedNextChapter
+                                    if (targetChapter == null) {
+                                        val fallbackPage = if (windowPage.atEnd) 0 else activeSession.pages.lastIndex
+                                        pagerState.scrollToPage(activeSession.contentOffset + fallbackPage)
+                                        return@collect
+                                    }
+                                    val cached = chapterCache.get(targetChapter)
+                                    if (cached != null && cached.isNotEmpty()) {
+                                        val landingPage = if (windowPage.atEnd) cached.lastIndex else 0
+                                        val landingLocator = cached[landingPage].startLocator
+                                        currentPageInChapter = landingPage
+                                        pendingNavigation = NavigationTarget.ToLocator(landingLocator)
+                                        resolvedPrevChapter = if (!windowPage.atEnd) {
+                                            activeSession.chapterIndex
+                                        } else {
+                                            (targetChapter - 1).takeIf { it >= 0 }
+                                        }
+                                        resolvedNextChapter = if (windowPage.atEnd) {
+                                            activeSession.chapterIndex
+                                        } else {
+                                            (targetChapter + 1).takeIf { it < content.chapters.size }
+                                        }
+                                        nextSessionId += 1
+                                        session = PagerSession(
+                                            id = nextSessionId,
+                                            chapterIndex = targetChapter,
+                                            pages = cached,
+                                            initialPageInChapter = landingPage,
+                                            prevSlotPresent = targetChapter > 0,
+                                            nextSlotPresent = targetChapter < content.chapters.lastIndex,
+                                        )
+                                    } else {
+                                        pendingNavigation = if (windowPage.atEnd) {
+                                            NavigationTarget.ToChapterEnd(targetChapter)
+                                        } else {
+                                            NavigationTarget.ToChapterStart(targetChapter)
+                                        }
+                                        loadRequestNonce += 1
+                                    }
+                                }
+                                null -> Unit
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .readerTapGesture(key = activeSession.id, textToolbar = textToolbar) { xFraction ->
                                 when {
-                                    offset.x < width * 0.28f -> {
+                                    xFraction < 0.28f -> {
                                         val target = (pagerState.currentPage - 1).coerceAtLeast(0)
                                         if (target != pagerState.currentPage) {
                                             coroutineScope.launch { pagerState.animateScrollToPage(target) }
                                         }
                                     }
-                                    offset.x > width * 0.72f -> {
-                                        val target = (pagerState.currentPage + 1).coerceAtMost(pageList.lastIndex)
+                                    xFraction > 0.72f -> {
+                                        val target = (pagerState.currentPage + 1)
+                                            .coerceAtMost(activeSession.totalWindowPages - 1)
                                         if (target != pagerState.currentPage) {
                                             coroutineScope.launch { pagerState.animateScrollToPage(target) }
                                         }
                                     }
-                                    else -> onCenterTap()
+                                    else -> currentOnCenterTap()
+                                }
+                            },
+                    ) {
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier.fillMaxSize(),
+                        ) { pageIndex ->
+                            val pageToRender: ReaderPage? = when (val wp = activeSession.windowPageAt(pageIndex)) {
+                                is WindowPage.Content -> wp.page
+                                is WindowPage.ChapterEdge -> {
+                                    // Read cacheRevision so edge pages recompose as soon as neighbor pagination finishes.
+                                    val targetChapter = if (cacheRevision >= 0) {
+                                        if (wp.atEnd) resolvedPrevChapter else resolvedNextChapter
+                                    } else {
+                                        null
+                                    }
+                                    val edgePages = targetChapter?.let { chapterCache.get(it) }
+                                    if (!edgePages.isNullOrEmpty()) {
+                                        if (wp.atEnd) edgePages.last() else edgePages.first()
+                                    } else {
+                                        null
+                                    }
+                                }
+                                null -> null
+                            }
+                            if (pageToRender != null) {
+                                CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
+                                    SelectionContainer(modifier = Modifier.fillMaxSize()) {
+                                        PaginatedPageContent(
+                                            page = pageToRender,
+                                            content = content,
+                                            theme = theme,
+                                            bitmapCache = bitmapCache,
+                                        )
+                                    }
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color(theme.bgArgb)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(color = Color(theme.fgArgb))
                                 }
                             }
-                        },
-                ) {
-                    HorizontalPager(
-                        state = pagerState,
-                        modifier = Modifier.fillMaxSize(),
-                    ) { pageIndex ->
-                        val page = pageList.getOrNull(pageIndex) ?: return@HorizontalPager
-                        PaginatedPageContent(
-                            page = page,
-                            content = content,
-                            theme = theme,
-                            bitmapCache = bitmapCache,
-                        )
+                        }
                     }
                 }
             }
@@ -748,15 +1071,17 @@ private fun PageItemView(
             )
         }
         is PageItem.Image -> {
-            BookImage(
-                content = content,
-                key = item.key,
-                alt = item.alt,
-                theme = theme,
-                bitmapCache = bitmapCache,
-                modifier = modifier,
-                fitPage = true,
-            )
+            DisableSelection {
+                BookImage(
+                    content = content,
+                    key = item.key,
+                    alt = item.alt,
+                    theme = theme,
+                    bitmapCache = bitmapCache,
+                    modifier = modifier,
+                    fitPage = true,
+                )
+            }
         }
         is PageItem.Rule -> {
             Box(
@@ -771,7 +1096,7 @@ private fun PageItemView(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Continuous scroll mode
+// Continuous scroll mode (lazy chapter streaming)
 // ---------------------------------------------------------------------------------------------
 
 private data class ScrollEntry(
@@ -794,6 +1119,13 @@ private fun scrollIndexFor(entries: List<ScrollEntry>, locator: Locator): Int {
     return result.coerceIn(0, entries.lastIndex)
 }
 
+private fun entriesForChapter(content: BookContent, chapterIndex: Int): List<ScrollEntry> {
+    val chapter = content.chapters.getOrNull(chapterIndex) ?: return emptyList()
+    return chapter.blocks.mapIndexed { blockIndex, block ->
+        ScrollEntry(chapter.index, blockIndex, block)
+    }
+}
+
 @Composable
 private fun ContinuousScrollBookReader(
     content: BookContent,
@@ -806,120 +1138,270 @@ private fun ContinuousScrollBookReader(
     onCenterTap: () -> Unit,
     onLog: (LogLevel, String, Throwable?) -> Unit,
 ) {
-    val entries = remember(content) {
-        buildList {
-            for (chapter in content.chapters) {
-                for ((blockIndex, block) in chapter.blocks.withIndex()) {
-                    add(ScrollEntry(chapter.index, blockIndex, block))
-                }
-            }
-        }
-    }
     val listState = rememberLazyListState()
     val bitmapCache = remember(content) { newBitmapCache() }
+    val textToolbar = LocalTextToolbar.current
+    val selectionColors = remember(theme) { readerTextSelectionColors(theme) }
     val currentOnJumpConsumed by rememberUpdatedState(onJumpConsumed)
+    val currentOnPosition by rememberUpdatedState(onPosition)
+    val currentOnCenterTap by rememberUpdatedState(onCenterTap)
+    val currentOnLog by rememberUpdatedState(onLog)
 
+    var entries by remember(content) { mutableStateOf<List<ScrollEntry>?>(null) }
+    var loadedStartChapter by remember(content) { mutableIntStateOf(0) }
+    var loadedEndChapter by remember(content) { mutableIntStateOf(-1) }
+    var isExtending by remember(content) { mutableStateOf(false) }
     var currentLocator by remember(content) { mutableStateOf(initialLocator) }
     var pendingJump by remember(content) { mutableStateOf<Locator?>(null) }
     var jumpNonce by remember(content) { mutableIntStateOf(0) }
-    var readyEntries by remember(content) { mutableStateOf<List<ScrollEntry>?>(null) }
+    var readyForReporting by remember(content) { mutableStateOf(false) }
 
     LaunchedEffect(content, jumpPositionJson) {
         if (!jumpPositionJson.isNullOrBlank()) {
-            pendingJump = resolveLocator(content, jumpPositionJson)
+            val resolved = withContext(Dispatchers.IO) { resolveLocator(content, jumpPositionJson) }
+            pendingJump = resolved
             jumpNonce += 1
         }
     }
 
-    LaunchedEffect(entries, jumpNonce) {
-        if (entries.isEmpty()) {
-            readyEntries = entries
-            return@LaunchedEffect
-        }
-        readyEntries = null
+    // Load only the target chapter (+ immediate next chapter) off the main thread for instant open.
+    LaunchedEffect(content, jumpNonce) {
         val jump = pendingJump
         val target = jump ?: currentLocator
-        listState.scrollToItem(scrollIndexFor(entries, target))
+        val currentList = entries
+        if (currentList != null && target.chapter in loadedStartChapter..loadedEndChapter) {
+            listState.scrollToItem(scrollIndexFor(currentList, target))
+            currentLocator = target
+            readyForReporting = true
+            if (jump != null) {
+                pendingJump = null
+                currentOnJumpConsumed()
+            }
+            return@LaunchedEffect
+        }
+
+        readyForReporting = false
+        if (content.chapters.isEmpty()) {
+            entries = emptyList()
+            readyForReporting = true
+            if (jump != null) {
+                pendingJump = null
+                currentOnJumpConsumed()
+            }
+            return@LaunchedEffect
+        }
+
+        val (initialEntries, rangeStart, rangeEnd) = withContext(Dispatchers.IO) {
+            val startIdx = target.chapter.coerceIn(0, content.chapters.lastIndex)
+            val collected = ArrayList<ScrollEntry>()
+            var firstIdx = startIdx
+            var lastIdx = startIdx
+
+            // Ensure at least one non-empty chapter is loaded at or after startIdx (or before if needed).
+            var cursor = startIdx
+            while (cursor < content.chapters.size && collected.isEmpty()) {
+                collected.addAll(entriesForChapter(content, cursor))
+                lastIdx = cursor
+                cursor++
+            }
+            if (collected.isEmpty()) {
+                var back = startIdx - 1
+                while (back >= 0 && collected.isEmpty()) {
+                    val prev = entriesForChapter(content, back)
+                    if (prev.isNotEmpty()) {
+                        collected.addAll(prev)
+                        firstIdx = back
+                        lastIdx = back
+                    }
+                    back--
+                }
+            } else if (lastIdx + 1 < content.chapters.size) {
+                // Preload one chapter ahead so scrolling past the end of the opening chapter is smooth.
+                collected.addAll(entriesForChapter(content, lastIdx + 1))
+                lastIdx += 1
+            }
+            Triple(collected.toList(), firstIdx, lastIdx)
+        }
+
+        entries = initialEntries
+        loadedStartChapter = rangeStart
+        loadedEndChapter = rangeEnd
+        if (initialEntries.isNotEmpty()) {
+            listState.scrollToItem(scrollIndexFor(initialEntries, target))
+        }
         currentLocator = target
-        readyEntries = entries
+        readyForReporting = true
         if (jump != null) {
             pendingJump = null
             currentOnJumpConsumed()
         }
     }
 
-    LaunchedEffect(entries, readyEntries) {
-        if (readyEntries !== entries || entries.isEmpty()) return@LaunchedEffect
-        snapshotFlow { listState.firstVisibleItemIndex }.collect { index ->
-            val entry = entries.getOrNull(index) ?: return@collect
+    // Stream subsequent chapters smoothly as the reader approaches the bottom of loaded content.
+    LaunchedEffect(content, readyForReporting) {
+        if (!readyForReporting) return@LaunchedEffect
+        snapshotFlow {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible
+        }.distinctUntilChanged().collect { lastVisible ->
+            val currentList = entries ?: return@collect
+            if (isExtending || loadedEndChapter >= content.chapters.lastIndex) return@collect
+            if (lastVisible < currentList.lastIndex - SCROLL_LOAD_AHEAD_THRESHOLD) return@collect
+            isExtending = true
+            try {
+                val (appended, newEnd) = withContext(Dispatchers.IO) {
+                    val out = ArrayList<ScrollEntry>()
+                    var next = loadedEndChapter + 1
+                    while (next < content.chapters.size && out.isEmpty()) {
+                        out.addAll(entriesForChapter(content, next))
+                        if (out.isEmpty()) next++
+                    }
+                    out to next.coerceAtMost(content.chapters.lastIndex)
+                }
+                loadedEndChapter = newEnd
+                if (appended.isNotEmpty()) {
+                    entries = currentList + appended
+                }
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: Throwable) {
+                currentOnLog(LogLevel.WARN, "Failed to load next chapter in scroll mode", err)
+            } finally {
+                isExtending = false
+            }
+        }
+    }
+
+    // Load preceding chapters when scrolling back to the top once idle, preserving scroll offset.
+    LaunchedEffect(content, readyForReporting) {
+        if (!readyForReporting) return@LaunchedEffect
+        snapshotFlow {
+            listState.firstVisibleItemIndex to listState.isScrollInProgress
+        }.distinctUntilChanged().collect { (firstVisible, scrolling) ->
+            val currentList = entries ?: return@collect
+            if (scrolling || isExtending || loadedStartChapter <= 0) return@collect
+            if (firstVisible > SCROLL_LOAD_BEHIND_THRESHOLD) return@collect
+            isExtending = true
+            try {
+                val (prepended, newStart) = withContext(Dispatchers.IO) {
+                    val out = ArrayList<ScrollEntry>()
+                    var prev = loadedStartChapter - 1
+                    while (prev >= 0 && out.isEmpty()) {
+                        out.addAll(entriesForChapter(content, prev))
+                        if (out.isEmpty()) prev--
+                    }
+                    out to prev.coerceAtLeast(0)
+                }
+                loadedStartChapter = newStart
+                if (prepended.isNotEmpty()) {
+                    val anchorIndex = listState.firstVisibleItemIndex
+                    val anchorOffset = listState.firstVisibleItemScrollOffset
+                    entries = prepended + currentList
+                    listState.scrollToItem(anchorIndex + prepended.size, anchorOffset)
+                }
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: Throwable) {
+                currentOnLog(LogLevel.WARN, "Failed to load previous chapter in scroll mode", err)
+            } finally {
+                isExtending = false
+            }
+        }
+    }
+
+    LaunchedEffect(content, readyForReporting) {
+        if (!readyForReporting) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex }.distinctUntilChanged().collect { index ->
+            if (isExtending) return@collect
+            val entry = entries?.getOrNull(index) ?: return@collect
             val locator = Locator(entry.chapter, entry.block, 0)
             currentLocator = locator
-            emitPosition(content, locator, onPosition)
+            emitPosition(content, locator, currentOnPosition)
         }
     }
 
-    if (entries.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(
-                text = "This book has no readable content.",
-                color = Color(theme.fgArgb),
-                modifier = Modifier.padding(24.dp),
-            )
+    val loadedEntries = entries
+    when {
+        loadedEntries == null -> {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Color(theme.fgArgb))
+            }
         }
-        return
-    }
-
-    LazyColumn(
-        state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(theme.bgArgb))
-            .clickable(onClick = onCenterTap),
-        contentPadding = PaddingValues(
-            start = PAGE_HORIZONTAL_PADDING_DP.dp,
-            end = PAGE_HORIZONTAL_PADDING_DP.dp,
-            top = PAGE_TOP_PADDING_DP.dp,
-            bottom = PAGE_BOTTOM_PADDING_DP.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(PARAGRAPH_SPACING_DP.dp),
-    ) {
-        itemsIndexed(
-            items = entries,
-            key = { _, entry -> "${entry.chapter}:${entry.block}" },
-        ) { _, entry ->
-            when (val block = entry.blockData) {
-                is Block.Text -> {
-                    val annotated = remember(block.text) { block.text.toAnnotatedString() }
-                    val style = remember(block, fontSizeSp, theme.fgArgb) {
-                        blockTextStyle(block, fontSizeSp).copy(color = Color(theme.fgArgb))
+        loadedEntries.isEmpty() -> {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "This book has no readable content.",
+                    color = Color(theme.fgArgb),
+                    modifier = Modifier.padding(24.dp),
+                )
+            }
+        }
+        else -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(theme.bgArgb))
+                    .readerTapGesture(key = content, textToolbar = textToolbar) {
+                        currentOnCenterTap()
+                    },
+            ) {
+                CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
+                    SelectionContainer(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                start = PAGE_HORIZONTAL_PADDING_DP.dp,
+                                end = PAGE_HORIZONTAL_PADDING_DP.dp,
+                                top = PAGE_TOP_PADDING_DP.dp,
+                                bottom = PAGE_BOTTOM_PADDING_DP.dp,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(PARAGRAPH_SPACING_DP.dp),
+                        ) {
+                            itemsIndexed(
+                                items = loadedEntries,
+                                key = { _, entry -> "${entry.chapter}:${entry.block}" },
+                            ) { _, entry ->
+                                when (val block = entry.blockData) {
+                                    is Block.Text -> {
+                                        val annotated = remember(block.text) { block.text.toAnnotatedString() }
+                                        val style = remember(block, fontSizeSp, theme.fgArgb) {
+                                            blockTextStyle(block, fontSizeSp).copy(color = Color(theme.fgArgb))
+                                        }
+                                        BasicText(
+                                            text = annotated,
+                                            style = style,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = (block.indent * INDENT_STEP_DP).dp),
+                                        )
+                                    }
+                                    is Block.Image -> {
+                                        DisableSelection {
+                                            BookImage(
+                                                content = content,
+                                                key = block.key,
+                                                alt = block.alt,
+                                                theme = theme,
+                                                bitmapCache = bitmapCache,
+                                                modifier = Modifier.fillMaxWidth(),
+                                                fitPage = false,
+                                            )
+                                        }
+                                    }
+                                    is Block.Rule -> {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 4.dp)
+                                                .height(1.dp)
+                                                .background(Color(theme.fgArgb).copy(alpha = 0.3f)),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
-                    BasicText(
-                        text = annotated,
-                        style = style,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = (block.indent * INDENT_STEP_DP).dp),
-                    )
-                }
-                is Block.Image -> {
-                    BookImage(
-                        content = content,
-                        key = block.key,
-                        alt = block.alt,
-                        theme = theme,
-                        bitmapCache = bitmapCache,
-                        modifier = Modifier.fillMaxWidth(),
-                        fitPage = false,
-                    )
-                }
-                is Block.Rule -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .height(1.dp)
-                            .background(Color(theme.fgArgb).copy(alpha = 0.3f)),
-                    )
                 }
             }
         }

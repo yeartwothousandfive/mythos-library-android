@@ -3,7 +3,6 @@ package com.mythos.library.feature.reader.engine
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
-import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 import org.jsoup.parser.Parser
 
@@ -32,6 +31,8 @@ class HtmlBlockParser(
     private val openLinks = ArrayList<OpenRange<String>>()
     private val pendingAnchors = ArrayList<String>()
     private var blockPath: IntArray? = null
+    private var pathStack = IntArray(16)
+    private var pathDepth = 0
     private var ctx = BlockCtx()
 
     private class OpenRange<T>(val value: T, var start: Int)
@@ -46,7 +47,13 @@ class HtmlBlockParser(
     )
 
     fun parse(doc: Document): List<Block> {
-        val body = doc.getElementsByTag("body").firstOrNull() ?: doc.selectFirst("body") ?: doc
+        val body = findBody(doc) ?: doc
+        if (trackPaths) {
+            val initial = pathOf(body)
+            if (initial.size > pathStack.size) pathStack = IntArray(maxOf(initial.size * 2, 16))
+            initial.copyInto(pathStack)
+            pathDepth = initial.size
+        }
         walkChildren(body)
         flush()
         // Anchors at the very end of a chapter attach to the last block so links still resolve.
@@ -58,15 +65,34 @@ class HtmlBlockParser(
         return blocks.toList()
     }
 
-    private fun walkChildren(el: Element) {
-        for (child in el.childNodes()) walk(child)
+    private fun pushPath(index: Int) {
+        if (!trackPaths) return
+        if (pathDepth >= pathStack.size) {
+            pathStack = pathStack.copyOf(pathStack.size * 2)
+        }
+        pathStack[pathDepth++] = index
     }
 
-    private fun walk(node: Node) {
-        when (node) {
-            is TextNode -> appendText(node)
-            is Element -> visitElement(node)
-            else -> Unit
+    private fun popPath() {
+        if (trackPaths && pathDepth > 0) pathDepth--
+    }
+
+    private fun snapshotPath(depth: Int = pathDepth): IntArray =
+        pathStack.copyOf(depth.coerceAtLeast(0))
+
+    private fun walkChildren(el: Element) {
+        var elementIndex = 0
+        for (child in el.childNodes()) {
+            when (child) {
+                is TextNode -> appendText(child)
+                is Element -> {
+                    val idx = elementIndex++
+                    pushPath(idx)
+                    visitElement(child, idx)
+                    popPath()
+                }
+                else -> Unit
+            }
         }
     }
 
@@ -74,33 +100,49 @@ class HtmlBlockParser(
         val raw = node.wholeText
         if (raw.isEmpty()) return
         if (ctx.pre) {
-            markBlockStart(node.parent() as? Element)
+            markBlockStart()
             sb.append(raw.replace("\r\n", "\n"))
             return
         }
-        val collapsed = WHITESPACE.replace(raw, " ")
-        if (collapsed == " ") {
+        var firstNonWs = -1
+        for (i in raw.indices) {
+            if (!isHtmlWhitespace(raw[i])) {
+                firstNonWs = i
+                break
+            }
+        }
+        if (firstNonWs < 0) {
             if (sb.isNotEmpty() && !sb.last().isWhitespace()) sb.append(' ')
             return
         }
-        markBlockStart(node.parent() as? Element)
-        if (sb.isEmpty() || sb.last() == ' ' || sb.last() == '\n') {
-            sb.append(collapsed.trimStart(' '))
-        } else {
-            sb.append(collapsed)
+        markBlockStart()
+        var pendingSpace = firstNonWs > 0 && sb.isNotEmpty() && sb.last() != ' ' && sb.last() != '\n'
+        for (i in firstNonWs until raw.length) {
+            val ch = raw[i]
+            if (isHtmlWhitespace(ch)) {
+                pendingSpace = true
+            } else {
+                if (pendingSpace) {
+                    sb.append(' ')
+                    pendingSpace = false
+                }
+                sb.append(ch)
+            }
         }
+        if (pendingSpace) sb.append(' ')
     }
 
-    private fun markBlockStart(el: Element?) {
-        if (trackPaths && blockPath == null && el != null) blockPath = pathOf(el)
+    private fun markBlockStart(depth: Int = pathDepth) {
+        if (trackPaths && blockPath == null) blockPath = snapshotPath(depth)
     }
 
-    private fun visitElement(el: Element) {
+    private fun visitElement(el: Element, elementIndex: Int) {
         val tag = localName(el)
         if (tag in SKIPPED_TAGS) return
         if (el.hasAttr("hidden")) return
 
-        val decls = css.declarationsFor(tag, el.classNames(), el.attr("style").ifEmpty { null })
+        val classes = if (el.hasAttr("class")) el.classNames() else emptySet()
+        val decls = css.declarationsFor(tag, classes, el.attr("style").ifEmpty { null })
         val display = decls["display"]
         if (display == "none" || decls["visibility"] == "hidden") return
 
@@ -108,24 +150,24 @@ class HtmlBlockParser(
 
         when (tag) {
             "br" -> {
-                markBlockStart(el.parent())
+                markBlockStart(pathDepth - 1)
                 sb.append('\n')
                 return
             }
             "hr" -> {
                 flush()
-                blocks.add(Block.Rule(takeAnchors(), if (trackPaths) pathOf(el) else null))
+                blocks.add(Block.Rule(takeAnchors(), if (trackPaths) snapshotPath() else null))
                 return
             }
             "img", "image" -> {
-                emitImage(el)
+                emitImage(el, if (trackPaths) snapshotPath() else null)
                 return
             }
             "svg" -> {
                 // Vector art is not rendered; SVG wrappers around raster images (covers) are.
                 val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Element, Boolean>())
                 for (image in el.getElementsByTag("image") + el.getElementsByTag("svg:image")) {
-                    if (seen.add(image)) emitImage(image)
+                    if (seen.add(image)) emitImage(image, if (trackPaths) pathOf(image) else null)
                 }
                 return
             }
@@ -160,8 +202,8 @@ class HtmlBlockParser(
         val saved = ctx
         ctx = deriveCtx(saved, tag, el, decls)
         if (tag == "li") {
-            val marker = if (saved.listOrdered) "${el.elementSiblingIndex() + 1}. " else "\u2022 "
-            markBlockStart(el)
+            val marker = if (saved.listOrdered) "${elementIndex + 1}. " else "\u2022 "
+            markBlockStart()
             sb.append(marker)
         }
         withInline(inlineStyles, linkTarget) { walkChildren(el) }
@@ -241,7 +283,7 @@ class HtmlBlockParser(
         return out
     }
 
-    private fun emitImage(el: Element) {
+    private fun emitImage(el: Element, imagePath: IntArray?) {
         val src = el.attr("src").ifEmpty { el.attr("xlink:href") }.ifEmpty { el.attr("href") }
             .ifEmpty { el.attr("recindex").takeIf { it.isNotEmpty() }?.let { "recindex:$it" } ?: "" }
         val key = src.takeIf { it.isNotBlank() }?.let(resolveImage) ?: return
@@ -251,7 +293,7 @@ class HtmlBlockParser(
                 key = key,
                 alt = el.attr("alt").ifBlank { null },
                 anchors = takeAnchors(),
-                path = if (trackPaths) pathOf(el) else null,
+                path = imagePath,
             ),
         )
     }
@@ -318,8 +360,10 @@ class HtmlBlockParser(
     }
 
     companion object {
-        private val WHITESPACE = Regex("[ \\t\\n\\r\\u000C]+")
         private const val CELL_SEPARATOR = "  \u00B7  "
+
+        private fun isHtmlWhitespace(ch: Char): Boolean =
+            ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\u000C'
 
         private val SKIPPED_TAGS = setOf(
             "head", "script", "style", "noscript", "template", "title", "meta", "link", "base",
@@ -347,6 +391,20 @@ class HtmlBlockParser(
             return steps.asReversed().toIntArray()
         }
 
+        /** Fast lookup for `<body>` via root children before falling back to a full DOM search. */
+        private fun findBody(doc: Document): Element? {
+            for (root in doc.children()) {
+                val rootTag = localName(root)
+                if (rootTag == "body") return root
+                if (rootTag == "html") {
+                    for (child in root.children()) {
+                        if (localName(child) == "body") return child
+                    }
+                }
+            }
+            return doc.selectFirst("body")
+        }
+
         /**
          * Parses XHTML strictly (structure preserved for CFIs) and falls back to the lenient HTML
          * parser when the document is not well-formed or has no <body>.
@@ -354,7 +412,7 @@ class HtmlBlockParser(
         fun parseDocument(markup: String, baseUri: String = "", xhtml: Boolean = true): Document {
             if (xhtml) {
                 val xml = runCatching { Jsoup.parse(markup, baseUri, Parser.xmlParser()) }.getOrNull()
-                if (xml != null && xml.getElementsByTag("body").isNotEmpty()) {
+                if (xml != null && findBody(xml) != null) {
                     xml.outputSettings().prettyPrint(false)
                     return xml
                 }

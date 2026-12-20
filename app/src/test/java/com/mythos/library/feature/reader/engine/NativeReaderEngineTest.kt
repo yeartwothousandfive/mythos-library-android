@@ -155,6 +155,138 @@ class NativeReaderEngineTest {
         }
     }
 
+    @Test
+    fun epubLoadsChaptersLazilyAndResolvesFractionAndAnchorsOnDemand() {
+        val file = File.createTempFile("native-reader-lazy", ".epub")
+        try {
+            writeMultiChapterEpub(file, chapterCount = 5)
+            val book = NativeBookLoader.open(file)
+            try {
+                val content = book.content
+                assertEquals(5, content.chapters.size)
+                assertEquals(5, content.toc.size)
+                assertTrue(content.chapters.all { !it.isLoaded })
+
+                // Resolving a fraction near the middle only parses the single target chapter.
+                val midLocator = content.locatorForFraction(0.5)
+                assertEquals(2, midLocator.chapter)
+                assertTrue(content.chapters[2].isLoaded)
+                assertFalse(content.chapters[0].isLoaded)
+                assertFalse(content.chapters[1].isLoaded)
+                assertFalse(content.chapters[3].isLoaded)
+                assertFalse(content.chapters[4].isLoaded)
+
+                val roundTripFraction = content.fractionOf(midLocator)
+                assertTrue("Expected fraction near 0.5, was $roundTripFraction", roundTripFraction in 0.4..0.6)
+
+                // Anchor lookup only parses the referenced chapter.
+                assertEquals(0, content.blockForAnchor(4, "sec4"))
+                assertTrue(content.chapters[4].isLoaded)
+                assertFalse(content.chapters[0].isLoaded)
+                assertFalse(content.chapters[3].isLoaded)
+            } finally {
+                book.close()
+            }
+
+            // Reading resources after close fails gracefully without throwing.
+            assertNull(book.content.loadResource("OEBPS/ch0.xhtml"))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun tracksElementPathsAndOrderedListsAccuratelyAcrossLargeChapters() {
+        val paragraphs = buildString {
+            append("<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Large</title></head><body>")
+            for (i in 0 until 250) {
+                append("<p>Paragraph   $i\twith <em>styled</em>  text.</p>")
+            }
+            append("<ol><li>First item</li><li>Second item</li><li>Third item</li></ol>")
+            append("<p>Line one<br/>Line two</p>")
+            append("</body></html>")
+        }
+        val doc = HtmlBlockParser.parseDocument(paragraphs, xhtml = true)
+        val blocks = HtmlBlockParser(
+            resolveLink = { null },
+            resolveImage = { null },
+            trackPaths = true,
+        ).parse(doc)
+
+        val textBlocks = blocks.filterIsInstance<Block.Text>()
+        assertEquals(254, textBlocks.size)
+        assertEquals("Paragraph 0 with styled text.", textBlocks[0].text.text)
+        assertEquals("Paragraph 249 with styled text.", textBlocks[249].text.text)
+        assertEquals(listOf(1, 0), textBlocks[0].path!!.toList())
+        assertEquals(listOf(1, 249), textBlocks[249].path!!.toList())
+        assertEquals("1. First item", textBlocks[250].text.text)
+        assertEquals("2. Second item", textBlocks[251].text.text)
+        assertEquals("3. Third item", textBlocks[252].text.text)
+        assertEquals("Line one\nLine two", textBlocks[253].text.text)
+        assertEquals(listOf(1, 251), textBlocks[253].path!!.toList())
+    }
+
+    private fun writeMultiChapterEpub(file: File, chapterCount: Int) {
+        ZipOutputStream(file.outputStream().buffered()).use { zip ->
+            fun putText(name: String, text: String) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(text.toByteArray(StandardCharsets.UTF_8))
+                zip.closeEntry()
+            }
+            putText("mimetype", "application/epub+zip")
+            putText(
+                "META-INF/container.xml",
+                """<?xml version="1.0"?>
+                <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+                </container>""".trimIndent(),
+            )
+            val manifestItems = (0 until chapterCount).joinToString("\n") { i ->
+                """<item id="ch$i" href="ch$i.xhtml" media-type="application/xhtml+xml"/>"""
+            }
+            val spineItems = (0 until chapterCount).joinToString("\n") { i ->
+                """<itemref idref="ch$i"/>"""
+            }
+            putText(
+                "OEBPS/content.opf",
+                """<?xml version="1.0" encoding="UTF-8"?>
+                <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+                  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                    <dc:title>Lazy Book</dc:title>
+                  </metadata>
+                  <manifest>
+                    $manifestItems
+                    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+                  </manifest>
+                  <spine>$spineItems</spine>
+                </package>""".trimIndent(),
+            )
+            val navItems = (0 until chapterCount).joinToString("\n") { i ->
+                """<li><a href="ch$i.xhtml#sec$i">Chapter ${i + 1}</a></li>"""
+            }
+            putText(
+                "OEBPS/nav.xhtml",
+                """<?xml version="1.0" encoding="UTF-8"?>
+                <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+                  <body><nav epub:type="toc"><ol>$navItems</ol></nav></body>
+                </html>""".trimIndent(),
+            )
+            for (i in 0 until chapterCount) {
+                putText(
+                    "OEBPS/ch$i.xhtml",
+                    """<?xml version="1.0" encoding="UTF-8"?>
+                    <html xmlns="http://www.w3.org/1999/xhtml">
+                      <head><title>Chapter ${i + 1}</title></head>
+                      <body>
+                        <h1 id="sec$i">Chapter ${i + 1}</h1>
+                        <p>${"Reading content for chapter $i. ".repeat(20)}</p>
+                      </body>
+                    </html>""".trimIndent(),
+                )
+            }
+        }
+    }
+
     private fun writeSyntheticEpub(file: File) {
         ZipOutputStream(file.outputStream().buffered()).use { zip ->
             fun put(name: String, bytes: ByteArray) {

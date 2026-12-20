@@ -7,6 +7,7 @@ import org.jsoup.parser.Parser
 import java.io.Closeable
 import java.io.File
 import java.net.URLDecoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 
 /**
@@ -22,7 +23,15 @@ class EpubParser private constructor(private val zip: ZipFile) : Closeable {
         zip.entries().asSequence().associate { it.name.lowercase() to it.name }
     }
 
-    override fun close() = zip.close()
+    @Volatile
+    private var closed = false
+
+    @Synchronized
+    override fun close() {
+        if (closed) return
+        closed = true
+        zip.close()
+    }
 
     fun read(textEntry: (String) -> String? = ::readText): BookContent {
         val opfPath = findOpfPath() ?: error("EPUB has no OPF package document")
@@ -45,19 +54,26 @@ class EpubParser private constructor(private val zip: ZipFile) : Closeable {
         val title = opf.getElementsByTag("dc:title").firstOrNull()?.text()?.trim()?.ifEmpty { null }
             ?: opf.getElementsByTag("title").firstOrNull()?.text()?.trim()?.ifEmpty { null }
 
-        val cssCache = HashMap<String, SimpleCss>()
+        val cssCache = ConcurrentHashMap<String, SimpleCss>()
         val chapters = spine.mapIndexed { index, item ->
-            val markup = textEntry(item.path).orEmpty()
-            val doc = HtmlBlockParser.parseDocument(markup, xhtml = item.mediaType != "text/html")
-            val chapterDir = item.path.substringBeforeLast('/', "")
-            val css = collectCss(doc, chapterDir, textEntry, cssCache)
-            val parser = HtmlBlockParser(
-                resolveLink = { href -> resolveHref(chapterDir, item.path, href, spineIndexByPath) },
-                resolveImage = { src -> if (src.startsWith("data:")) null else resolvePath(chapterDir, src) },
-                css = css,
-                trackPaths = true,
-            )
-            Chapter(index = index, href = item.path, blocks = parser.parse(doc), title = doc.title().ifBlank { null })
+            val estimatedWeight = entryUncompressedSize(item.path)
+            Chapter.lazy(index = index, href = item.path, estimatedWeight = estimatedWeight) {
+                val markup = textEntry(item.path).orEmpty()
+                if (markup.isBlank()) {
+                    ParsedChapter(emptyList(), null)
+                } else {
+                    val doc = HtmlBlockParser.parseDocument(markup, xhtml = item.mediaType != "text/html")
+                    val chapterDir = item.path.substringBeforeLast('/', "")
+                    val css = collectCss(doc, chapterDir, textEntry, cssCache)
+                    val parser = HtmlBlockParser(
+                        resolveLink = { href -> resolveHref(chapterDir, item.path, href, spineIndexByPath) },
+                        resolveImage = { src -> if (src.startsWith("data:")) null else resolvePath(chapterDir, src) },
+                        css = css,
+                        trackPaths = true,
+                    )
+                    ParsedChapter(blocks = parser.parse(doc), title = doc.title().ifBlank { null })
+                }
+            }
         }
 
         val toc = runCatching { readNavToc(manifest.values, spineIndexByPath, textEntry) }.getOrNull()
@@ -90,7 +106,14 @@ class EpubParser private constructor(private val zip: ZipFile) : Closeable {
     private fun entry(path: String) = zip.getEntry(path) ?: entryNames[path.lowercase()]?.let(zip::getEntry)
 
     @Synchronized
+    private fun entryUncompressedSize(path: String): Long {
+        if (closed) return 1L
+        return entry(path)?.size?.takeIf { it > 0L } ?: 1L
+    }
+
+    @Synchronized
     fun readBytes(path: String): ByteArray? {
+        if (closed) return null
         val e = entry(path) ?: return null
         if (e.size > MAX_ENTRY_BYTES) return null
         return zip.getInputStream(e).use { it.readBytes() }
@@ -102,13 +125,13 @@ class EpubParser private constructor(private val zip: ZipFile) : Closeable {
         doc: Document,
         chapterDir: String,
         textEntry: (String) -> String?,
-        cache: HashMap<String, SimpleCss>,
+        cache: ConcurrentHashMap<String, SimpleCss>,
     ): SimpleCss {
         var css = SimpleCss.EMPTY
         for (link in doc.getElementsByTag("link")) {
             if (!link.attr("rel").contains("stylesheet", ignoreCase = true)) continue
             val path = resolvePath(chapterDir, link.attr("href"))
-            css += cache.getOrPut(path) { SimpleCss.parse(textEntry(path)) }
+            css += cache.computeIfAbsent(path) { SimpleCss.parse(textEntry(path)) }
         }
         for (style in doc.getElementsByTag("style")) css += SimpleCss.parse(style.data().ifEmpty { style.html() })
         return css
@@ -197,10 +220,12 @@ class EpubParser private constructor(private val zip: ZipFile) : Closeable {
 
     companion object {
         private const val MAX_ENTRY_BYTES = 64L * 1024 * 1024
+        private val EXTERNAL_SCHEME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
+        private val XML_ENCODING_REGEX = Regex("encoding=[\"']([A-Za-z0-9._-]+)[\"']")
 
         fun open(file: File): EpubParser = EpubParser(ZipFile(file))
 
-        fun isExternal(href: String): Boolean = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(href)
+        fun isExternal(href: String): Boolean = EXTERNAL_SCHEME_REGEX.containsMatchIn(href)
 
         private fun decode(s: String): String = runCatching { URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") }.getOrDefault(s)
 
@@ -231,7 +256,7 @@ class EpubParser private constructor(private val zip: ZipFile) : Closeable {
             if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) return String(bytes, Charsets.UTF_16BE)
             if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) return String(bytes, Charsets.UTF_16LE)
             val head = String(bytes, 0, minOf(bytes.size, 200), Charsets.ISO_8859_1)
-            val declared = Regex("encoding=[\"']([A-Za-z0-9._-]+)[\"']").find(head)?.groupValues?.get(1)
+            val declared = XML_ENCODING_REGEX.find(head)?.groupValues?.get(1)
             val charset = declared?.let { runCatching { charset(it) }.getOrNull() } ?: Charsets.UTF_8
             return String(bytes, charset)
         }

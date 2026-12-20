@@ -13,12 +13,23 @@ class SimpleCss private constructor(
 ) {
     fun declarationsFor(tag: String, classes: Collection<String>, inlineStyle: String?): Map<String, String> {
         if (byTag.isEmpty() && byClass.isEmpty() && byTagClass.isEmpty() && inlineStyle.isNullOrBlank()) return emptyMap()
-        val out = HashMap<String, String>()
-        byTag[tag]?.let(out::putAll)
-        for (c in classes) byClass[c]?.let(out::putAll)
-        for (c in classes) byTagClass["$tag.$c"]?.let(out::putAll)
-        if (!inlineStyle.isNullOrBlank()) out.putAll(parseDeclarations(inlineStyle))
-        return out
+        var out: HashMap<String, String>? = null
+        fun addAll(map: Map<String, String>?) {
+            if (map.isNullOrEmpty()) return
+            val target = out ?: HashMap<String, String>(4).also { out = it }
+            target.putAll(map)
+        }
+        addAll(byTag[tag])
+        if (classes.isNotEmpty()) {
+            if (byClass.isNotEmpty()) {
+                for (c in classes) addAll(byClass[c])
+            }
+            if (byTagClass.isNotEmpty()) {
+                for (c in classes) addAll(byTagClass["$tag.$c"])
+            }
+        }
+        if (!inlineStyle.isNullOrBlank()) addAll(parseDeclarations(inlineStyle))
+        return out ?: emptyMap()
     }
 
     operator fun plus(other: SimpleCss): SimpleCss = SimpleCss(
