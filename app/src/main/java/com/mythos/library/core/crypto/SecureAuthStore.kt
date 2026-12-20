@@ -56,7 +56,7 @@ class SecureAuthStore @Inject constructor(
             return ""
         }
         if (ciphertext != lastUrlCiphertext) {
-            cachedServerUrl = crypto.decrypt(ciphertext)
+            cachedServerUrl = crypto.decrypt(ciphertext).orEmpty()
             lastUrlCiphertext = ciphertext
         }
         cachedServerUrl
@@ -69,7 +69,7 @@ class SecureAuthStore @Inject constructor(
             return ""
         }
         if (ciphertext != lastTokenCiphertext) {
-            cachedBearerToken = crypto.decrypt(ciphertext)
+            cachedBearerToken = crypto.decrypt(ciphertext).orEmpty()
             lastTokenCiphertext = ciphertext
         }
         cachedBearerToken
