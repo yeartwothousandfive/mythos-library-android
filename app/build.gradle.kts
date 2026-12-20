@@ -39,13 +39,10 @@ android {
         versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        resourceConfigurations += listOf("en")
         vectorDrawables {
             useSupportLibrary = true
         }
-    }
-
-    androidResources {
-        localeFilters += listOf("en")
     }
 
     splits {
