@@ -46,8 +46,10 @@ object VoiceArchiveExtractor {
 
                         // Strip top-level archive folder (e.g., "vits-piper-en_US-bryce-medium-int8/...")
                         val stripped = rawName.substringAfter('/', missingDelimiterValue = "")
-                        val relativePath = stripped.ifEmpty {
-                            if (entry.isDirectory) continue else rawName
+                        val relativePath = when {
+                            stripped.isNotEmpty() -> stripped
+                            entry.isDirectory -> continue
+                            else -> rawName
                         }
                         if (relativePath.isEmpty()) continue
 

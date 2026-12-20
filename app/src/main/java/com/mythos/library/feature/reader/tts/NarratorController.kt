@@ -391,7 +391,7 @@ class NarratorController(
         }
         if (duration != null) {
             sleepTimerJob = scope.launch {
-                var remaining = duration
+                var remaining: Long = duration
                 while (remaining > 0L && isActive) {
                     delay(1_000L)
                     remaining = (remaining - 1_000L).coerceAtLeast(0L)

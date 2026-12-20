@@ -1,7 +1,6 @@
 package com.mythos.library.feature.reader.tts
 
 import android.os.Build
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -198,7 +197,7 @@ fun AudiobookListenOverlay(
                                     .fillMaxSize()
                                     .background(
                                         Brush.verticalGradient(
-                                            colors = listOf(MythosPalette.AbyssalNavy, MythosPalette.ShadowSlate),
+                                            colors = listOf(MythosPalette.VoidNight, MythosPalette.MysticTeal),
                                         ),
                                     ),
                             )
@@ -211,8 +210,8 @@ fun AudiobookListenOverlay(
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        MythosPalette.AbyssalNavy,
-                                        MythosPalette.ShadowSlate,
+                                        MythosPalette.VoidNight,
+                                        MythosPalette.MysticTeal,
                                     ),
                                 ),
                             ),
@@ -424,7 +423,7 @@ fun AudiobookListenOverlay(
                     }
 
                     // Quick return pill if user scrolled away from the active spoken passage
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = !activeVisible && state.passages.isNotEmpty(),
                         enter = fadeIn(),
                         exit = fadeOut(),
