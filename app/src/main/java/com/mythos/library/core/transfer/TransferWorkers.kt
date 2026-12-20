@@ -1,10 +1,13 @@
 package com.mythos.library.core.transfer
 
+import android.content.ClipData
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import android.os.Parcelable
 import android.provider.OpenableColumns
 import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
@@ -18,6 +21,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.mythos.library.MainActivity
 import com.mythos.library.MythosApp
 import com.mythos.library.R
 import com.mythos.library.core.common.shortMessage
@@ -132,24 +136,21 @@ class TransferManager @Inject constructor(
     }
 
     /**
-     * Safely streams a content:// URI (from SAF file picker or Android Share Sheet) into
-     * app cache while computing its SHA-256 digest without loading the file into RAM.
+     * Safely streams a `content://` or `file://` URI (from SAF file picker, Android Share Sheet,
+     * or "Open With" `ACTION_VIEW`) into app cache while computing its SHA-256 digest without
+     * loading the file into RAM.
      */
-    suspend fun stageContentUriForUpload(uri: Uri): Result<StagedUpload> = withContext(Dispatchers.IO) {
+    suspend fun stageContentUriForUpload(
+        uri: Uri,
+        mimeTypeHint: String? = null,
+    ): Result<StagedUpload> = withContext(Dispatchers.IO) {
         runCatching {
-            val filename = resolveDisplayName(uri) ?: "book_${System.currentTimeMillis()}.epub"
-            val ext = filename.substringAfterLast('.', "").lowercase()
-            if (ext !in SUPPORTED_UPLOAD_FORMATS) {
-                error("Unsupported format '.$ext'. Allowed: EPUB, PDF, CBZ, CBR, MOBI, AZW3, TXT.")
-            }
-            // AZW/AZW3 are Kindle MOBI-family containers. The server accepts them as `mobi`
-            // (validated by BOOKMOBI/TEXtREAd magic) and the native reader detects KF8 by content.
-            val uploadFilename = if (ext == "azw" || ext == "azw3") {
-                filename.substringBeforeLast('.') + ".mobi"
-            } else {
-                filename
-            }
-            val uploadExt = uploadFilename.substringAfterLast('.', "").lowercase()
+            val rawName = resolveDisplayName(uri)
+            val effectiveMime = resolveEffectiveMimeType(uri, mimeTypeHint)
+            val resolved = UploadFormatResolver.resolve(rawName, effectiveMime).getOrThrow()
+            val filename = resolved.displayFilename
+            val uploadFilename = resolved.uploadFilename
+            val uploadExt = resolved.uploadExtension
 
             val stagingDir = File(context.cacheDir, "upload_staging").apply { mkdirs() }
             val tempFile = File(stagingDir, "stage_${System.currentTimeMillis()}_${filename.hashCode()}.$uploadExt")
@@ -215,21 +216,45 @@ class TransferManager @Inject constructor(
             "${context.packageName}.fileprovider",
             file,
         )
-        return Intent(Intent.ACTION_VIEW).apply {
+        val baseIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(contentUri, mimeType)
+            clipData = ClipData.newRawUri("", contentUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return Intent.createChooser(baseIntent, "Open with").apply {
+            putExtra(
+                Intent.EXTRA_EXCLUDE_COMPONENTS,
+                arrayOf<Parcelable>(ComponentName(context, MainActivity::class.java)),
+            )
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }
 
+    private fun resolveEffectiveMimeType(uri: Uri, mimeTypeHint: String?): String? {
+        if (UploadFormatResolver.extensionForMimeType(mimeTypeHint) != null) {
+            return mimeTypeHint
+        }
+        val resolverType = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        if (UploadFormatResolver.extensionForMimeType(resolverType) != null) {
+            return resolverType
+        }
+        return mimeTypeHint ?: resolverType
+    }
+
     private fun resolveDisplayName(uri: Uri): String? {
         if (uri.scheme == "content") {
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (idx >= 0) return c.getString(idx)
+            val queried = runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) c.getString(idx) else null
+                    } else {
+                        null
+                    }
                 }
-            }
+            }.getOrNull()
+            if (!queried.isNullOrBlank()) return queried
         }
         return uri.lastPathSegment?.substringAfterLast('/')
     }
@@ -240,7 +265,7 @@ class TransferManager @Inject constructor(
         const val STATUS_COMPLETED = "COMPLETED"
         const val STATUS_FAILED = "FAILED"
         const val STATUS_REMOVED = "REMOVED"
-        val SUPPORTED_UPLOAD_FORMATS = setOf("epub", "pdf", "cbz", "cbr", "mobi", "azw", "azw3", "txt")
+        val SUPPORTED_UPLOAD_FORMATS = UploadFormatResolver.SUPPORTED_UPLOAD_FORMATS
         private val NON_ALNUM_REGEX = Regex("[^a-z0-9]")
 
         fun downloadProgressFraction(downloadedBytes: Long, totalBytes: Long): Float =

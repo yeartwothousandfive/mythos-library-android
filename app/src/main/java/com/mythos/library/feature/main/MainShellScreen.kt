@@ -64,6 +64,7 @@ import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.network.MythosApiService
 import com.mythos.library.core.sync.SyncManager
 import com.mythos.library.core.sync.SyncMappers
+import com.mythos.library.core.transfer.IncomingUploadRequest
 import com.mythos.library.core.transfer.StagedUpload
 import com.mythos.library.core.transfer.TransferManager
 import com.mythos.library.core.ui.components.ConfirmActionDialog
@@ -158,11 +159,16 @@ class MainShellViewModel @Inject constructor(
 
     fun stageUrisForUpload(uris: List<Uri>) {
         if (uris.isEmpty()) return
+        stageIncomingUploads(uris.map { IncomingUploadRequest(uri = it) })
+    }
+
+    fun stageIncomingUploads(requests: List<IncomingUploadRequest>) {
+        if (requests.isEmpty()) return
         viewModelScope.launch {
             val staged = mutableListOf<StagedUpload>()
             val errors = mutableListOf<String>()
-            uris.forEach { uri ->
-                transferManager.stageContentUriForUpload(uri)
+            requests.forEach { request ->
+                transferManager.stageContentUriForUpload(request.uri, request.mimeType)
                     .onSuccess { staged.add(it) }
                     .onFailure { errors.add(it.localizedMessage ?: "Unsupported file") }
             }
@@ -229,8 +235,8 @@ class MainShellViewModel @Inject constructor(
 fun MainShellScreen(
     session: AuthSession,
     isWakingServer: Boolean,
-    incomingShareUris: List<Uri> = emptyList(),
-    onConsumeIncomingShares: () -> Unit = {},
+    incomingUploads: List<IncomingUploadRequest> = emptyList(),
+    onConsumeIncomingUploads: () -> Unit = {},
     onOpenReader: (bookId: Long, fileId: Long, targetPositionJson: String?) -> Unit = { _, _, _ -> },
     onOpenLogs: () -> Unit = {},
     viewModel: MainShellViewModel = hiltViewModel(),
@@ -273,10 +279,10 @@ fun MainShellScreen(
         viewModel.sync(forceFull = false)
     }
 
-    LaunchedEffect(incomingShareUris) {
-        if (incomingShareUris.isNotEmpty()) {
-            viewModel.stageUrisForUpload(incomingShareUris)
-            onConsumeIncomingShares()
+    LaunchedEffect(incomingUploads) {
+        if (incomingUploads.isNotEmpty()) {
+            viewModel.stageIncomingUploads(incomingUploads)
+            onConsumeIncomingUploads()
         }
     }
 

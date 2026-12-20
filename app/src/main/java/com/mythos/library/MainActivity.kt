@@ -1,9 +1,8 @@
 package com.mythos.library
 
 import android.content.Intent
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -21,6 +20,8 @@ import com.mythos.library.core.crypto.AuthSession
 import com.mythos.library.core.crypto.SecureAuthStore
 import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.network.ServerStatusTracker
+import com.mythos.library.core.transfer.IncomingUploadIntentParser
+import com.mythos.library.core.transfer.IncomingUploadRequest
 import com.mythos.library.core.ui.theme.MythosTheme
 import com.mythos.library.feature.auth.AuthScreen
 import com.mythos.library.feature.logs.LogsScreen
@@ -42,16 +43,19 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var appLogger: AppLogger
 
-    private var sharedUris by mutableStateOf<List<Uri>>(emptyList())
+    private var incomingUploads by mutableStateOf<List<IncomingUploadRequest>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        captureShareIntent(intent)
+        if (savedInstanceState == null) {
+            captureIncomingIntent(intent)
+        }
 
         setContent {
-            val session by authStore.sessionFlow.collectAsStateWithLifecycle(initialValue = AuthSession())
+            val loadedSession by authStore.sessionFlow.collectAsStateWithLifecycle<AuthSession?>(initialValue = null)
+            val session = loadedSession ?: AuthSession()
             val isWakingServer by statusTracker.isWakingServer.collectAsStateWithLifecycle()
             var readerBookId by rememberSaveable { mutableStateOf<Long?>(null) }
             var readerFileId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -65,6 +69,27 @@ class MainActivity : ComponentActivity() {
                     readerFileId = null
                     readerInitialPositionJson = null
                     authStore.clearTokenOnly()
+                }
+            }
+
+            val isAuthenticatedState = loadedSession?.isAuthenticated
+            LaunchedEffect(incomingUploads, isAuthenticatedState) {
+                val isAuthenticated = isAuthenticatedState ?: return@LaunchedEffect
+                if (incomingUploads.isNotEmpty()) {
+                    if (isAuthenticated) {
+                        // Return to MainShellScreen if the user was inside the reader or logs so
+                        // the upload confirmation dialog appears immediately.
+                        showLogs = false
+                        readerBookId = null
+                        readerFileId = null
+                        readerInitialPositionJson = null
+                    } else {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Sign in to upload the selected book to Mythos Library.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
                 }
             }
 
@@ -102,8 +127,8 @@ class MainActivity : ComponentActivity() {
                             MainShellScreen(
                                 session = session,
                                 isWakingServer = isWakingServer,
-                                incomingShareUris = sharedUris,
-                                onConsumeIncomingShares = { sharedUris = emptyList() },
+                                incomingUploads = incomingUploads,
+                                onConsumeIncomingUploads = { incomingUploads = emptyList() },
                                 onOpenReader = { bId, fId, targetPosJson ->
                                     readerBookId = bId
                                     readerFileId = fId
@@ -120,35 +145,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        captureShareIntent(intent)
+        setIntent(intent)
+        captureIncomingIntent(intent)
     }
 
-    private fun captureShareIntent(intent: Intent?) {
-        if (intent == null) return
-        val extracted = when (intent.action) {
-            Intent.ACTION_SEND -> {
-                val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
-                }
-                listOfNotNull(uri)
-            }
-            Intent.ACTION_SEND_MULTIPLE -> {
-                val uris = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
-                }
-                uris.orEmpty()
-            }
-            else -> emptyList()
-        }
+    private fun captureIncomingIntent(intent: Intent?) {
+        val extracted = IncomingUploadIntentParser.extract(intent, packageName)
         if (extracted.isNotEmpty()) {
-            appLogger.i("Share", "Captured ${extracted.size} incoming shared file(s) via ${intent.action}")
-            sharedUris = extracted
+            appLogger.i("Share", "Captured ${extracted.size} incoming file(s) via ${intent?.action}")
+            incomingUploads = (incomingUploads + extracted).distinctBy { it.uri }
         }
     }
 }
