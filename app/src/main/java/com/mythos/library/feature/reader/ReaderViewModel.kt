@@ -20,6 +20,7 @@ import com.mythos.library.core.network.ReadingProgressDto
 import com.mythos.library.core.network.SaveProgressRequestDto
 import com.mythos.library.core.network.SaveProgressResponseDto
 import com.mythos.library.core.sync.SyncManager
+import com.mythos.library.core.sync.SyncMappers
 import com.mythos.library.core.transfer.TransferManager
 import com.mythos.library.feature.reader.engine.BookContent
 import com.mythos.library.feature.reader.engine.Locator
@@ -32,8 +33,8 @@ import com.mythos.library.feature.reader.tts.VoiceModelRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,9 +44,6 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import java.io.File
-import java.time.Instant
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 
 enum class ReaderTheme(
@@ -148,7 +146,11 @@ class ReaderViewModel @Inject constructor(
 
     val narratorState: StateFlow<NarratorUiState> = narrator.state
 
-    private var saveJob: Job? = null
+    private val progressCoordinator: ProgressSaveCoordinator = ProgressSaveCoordinator(
+        scope = viewModelScope,
+        onWorkStarted = { syncManager.acquireProgressSaveToken() },
+        persist = ::persistProgress,
+    )
     private var annotationsJob: Job? = null
     private var loadedBookContent: BookContent? = null
     private var currentLocator: Locator? = null
@@ -165,6 +167,7 @@ class ReaderViewModel @Inject constructor(
     }
 
     fun load(bookId: Long, fileId: Long, initialTargetPositionJson: String? = null) {
+        progressCoordinator.cancelPendingDebounce()
         annotationsJob?.cancel()
         narrator.detachBook()
         loadedBookContent = null
@@ -203,7 +206,11 @@ class ReaderViewModel @Inject constructor(
             logger.i("Reader", "Opened bookId=$bookId fileId=$fileId (${file.format.uppercase()})")
 
             val savedProgress = dao.getProgressForBookFormat(bookId, file.format)
+            val savedBaseUpdatedAt = savedProgress?.updatedAt?.takeIf { it.isNotBlank() }
             val startPosJson = initialTargetPositionJson?.takeIf { it.isNotBlank() } ?: savedProgress?.positionJson
+            if (savedProgress != null && savedBaseUpdatedAt != null && initialTargetPositionJson.isNullOrBlank()) {
+                progressCoordinator.markSynced(bookId, fileId, savedProgress.positionJson)
+            }
             val initialAnnotations = dao.observeAnnotationsForBook(bookId).first()
             val (bms, hls, nts) = partitionAnnotationsForFormat(initialAnnotations, file.format)
 
@@ -217,7 +224,7 @@ class ReaderViewModel @Inject constructor(
                     currentPositionJson = startPosJson,
                     currentPercent = savedProgress?.progressPercent ?: 0.0,
                     currentLabel = savedProgress?.locationLabel.orEmpty(),
-                    baseUpdatedAt = savedProgress?.updatedAt,
+                    baseUpdatedAt = savedBaseUpdatedAt,
                     bookmarks = bms,
                     highlights = hls,
                     notes = nts,
@@ -254,12 +261,20 @@ class ReaderViewModel @Inject constructor(
                 currentLabel = label,
             )
         }
-
-        saveJob?.cancel()
-        saveJob = viewModelScope.launch {
-            delay(2_000L)
-            persistProgress(force = false)
-        }
+        val state = _uiState.value
+        val book = state.book ?: return
+        val file = state.file ?: return
+        progressCoordinator.schedule(
+            ProgressSnapshot(
+                bookId = book.id,
+                fileId = file.id,
+                format = file.format,
+                positionJson = positionJson,
+                percent = clampedPercent,
+                label = label,
+                force = false,
+            ),
+        )
     }
 
     fun logEngineEvent(level: LogLevel, message: String, throwable: Throwable? = null) {
@@ -267,36 +282,82 @@ class ReaderViewModel @Inject constructor(
     }
 
     fun flushProgressNow() {
-        saveJob?.cancel()
-        viewModelScope.launch {
-            logger.d("Reader", "Flushing reading progress")
-            persistProgress(force = false)
+        val snapshot = currentProgressSnapshot(force = false)
+        if (snapshot == null) {
+            progressCoordinator.cancelPendingDebounce()
+            return
         }
+        logger.d("Reader", "Flushing reading progress")
+        progressCoordinator.flushNow(snapshot)
     }
 
     fun acceptServerConflictPosition() {
-        val server = _uiState.value.conflictProgress ?: return
+        val state = _uiState.value
+        val server = state.conflictProgress ?: return
         val posJson = server.position?.toString() ?: return
+        val book = state.book
+        val file = state.file
+        val acceptedPercent = server.progressPercent ?: state.currentPercent
+        val acceptedLabel = server.locationLabel ?: state.currentLabel
+        val acceptedUpdatedAt = server.updatedAt.takeIf { it.isNotBlank() }
+
         logger.i("Reader", "Accepted remote conflict position (${server.progressPercent?.toInt() ?: 0}%)")
+        progressCoordinator.cancelPendingDebounce()
+        if (book != null && file != null) {
+            progressCoordinator.markSynced(book.id, file.id, posJson)
+        }
         _uiState.update {
             it.copy(
                 conflictProgress = null,
                 currentPositionJson = posJson,
-                currentPercent = server.progressPercent ?: it.currentPercent,
-                currentLabel = server.locationLabel ?: it.currentLabel,
-                baseUpdatedAt = server.updatedAt,
+                currentPercent = acceptedPercent,
+                currentLabel = acceptedLabel,
+                baseUpdatedAt = acceptedUpdatedAt,
                 jumpPositionJson = posJson,
                 statusNotice = "Jumped to latest device position",
             )
+        }
+        if (book != null && file != null) {
+            viewModelScope.launch {
+                dao.upsertReadingProgress(
+                    listOf(
+                        ReadingProgressEntity(
+                            bookId = book.id,
+                            bookFileId = server.bookFileId ?: file.id,
+                            format = file.format,
+                            positionJson = posJson,
+                            locationLabel = acceptedLabel.ifBlank { null },
+                            progressPercent = acceptedPercent,
+                            updatedAt = acceptedUpdatedAt.orEmpty(),
+                        ),
+                    ),
+                )
+                dao.updateBookProgressPercent(book.id, acceptedPercent)
+            }
         }
     }
 
     fun keepLocalConflictPosition() {
         logger.i("Reader", "Kept local position over remote conflict; force-saving")
         _uiState.update { it.copy(conflictProgress = null) }
-        viewModelScope.launch {
-            persistProgress(force = true)
-        }
+        val snapshot = currentProgressSnapshot(force = true) ?: return
+        progressCoordinator.flushNow(snapshot)
+    }
+
+    private fun currentProgressSnapshot(force: Boolean): ProgressSnapshot? {
+        val state = _uiState.value
+        val book = state.book ?: return null
+        val file = state.file ?: return null
+        val posJson = state.currentPositionJson?.takeIf { it.isNotBlank() } ?: return null
+        return ProgressSnapshot(
+            bookId = book.id,
+            fileId = file.id,
+            format = file.format,
+            positionJson = posJson,
+            percent = state.currentPercent,
+            label = state.currentLabel,
+            force = force,
+        )
     }
 
     fun consumeJumpPosition() {
@@ -727,74 +788,105 @@ class ReaderViewModel @Inject constructor(
         )
     }
 
-    private suspend fun persistProgress(force: Boolean) {
-        val state = _uiState.value
-        val book = state.book ?: return
-        val file = state.file ?: return
-        val posJson = state.currentPositionJson ?: return
-        val posObj = runCatching { json.decodeFromString<JsonObject>(posJson) }.onFailure { err ->
-            logger.w("Reader", "Skipping progress persist for bookId=${book.id}: invalid position JSON", err)
-        }.getOrNull() ?: return
-        val nowUtc = UTC_FMT.format(Instant.now())
+    private suspend fun persistProgress(snapshot: ProgressSnapshot): Boolean {
+        val posObj = runCatching { json.decodeFromString<JsonObject>(snapshot.positionJson) }.onFailure { err ->
+            logger.w("Reader", "Skipping progress persist for bookId=${snapshot.bookId}: invalid position JSON", err)
+        }.getOrNull() ?: return false
 
+        val existingRoom = dao.getProgressForBookFormat(snapshot.bookId, snapshot.format)
+        val currentState = _uiState.value
+        val stateBaseUpdatedAt = if (
+            currentState.book?.id == snapshot.bookId &&
+            currentState.file?.id == snapshot.fileId
+        ) {
+            currentState.baseUpdatedAt
+        } else {
+            null
+        }
+        val baseUpdatedAt = SyncMappers.latestTimestamp(existingRoom?.updatedAt, stateBaseUpdatedAt)
+
+        // Preserve the last server-confirmed updatedAt in Room rather than overwriting it with
+        // the device clock; the authentic server updated_at is written once HTTP 200 returns.
         dao.upsertReadingProgress(
             listOf(
                 ReadingProgressEntity(
-                    bookId = book.id,
-                    bookFileId = file.id,
-                    format = file.format,
-                    positionJson = posJson,
-                    locationLabel = state.currentLabel.ifBlank { null },
-                    progressPercent = state.currentPercent,
-                    updatedAt = nowUtc,
+                    bookId = snapshot.bookId,
+                    bookFileId = snapshot.fileId,
+                    format = snapshot.format,
+                    positionJson = snapshot.positionJson,
+                    locationLabel = snapshot.label.ifBlank { null },
+                    progressPercent = snapshot.percent,
+                    updatedAt = baseUpdatedAt.orEmpty(),
                 ),
             ),
         )
-        dao.updateBookProgressPercent(book.id, state.currentPercent)
+        dao.updateBookProgressPercent(snapshot.bookId, snapshot.percent)
 
         val request = SaveProgressRequestDto(
-            fileId = file.id,
-            format = file.format,
+            fileId = snapshot.fileId,
+            format = snapshot.format,
             position = posObj,
-            label = state.currentLabel.ifBlank { null },
-            percent = state.currentPercent,
-            baseUpdatedAt = state.baseUpdatedAt,
-            force = force,
+            label = snapshot.label.ifBlank { null },
+            percent = snapshot.percent,
+            baseUpdatedAt = baseUpdatedAt,
+            force = snapshot.force,
         )
 
-        runCatching {
-            api.saveProgress(book.id, request)
-        }.onSuccess { response ->
-            when {
-                response.isSuccessful -> {
-                    val serverUpdatedAt = response.body()?.updatedAt ?: nowUtc
-                    logger.d("Reader", "Saved remote progress for bookId=${book.id} (${state.currentPercent.toInt()}%, force=$force)")
-                    _uiState.update { it.copy(baseUpdatedAt = serverUpdatedAt) }
-                }
-                response.code() == 409 -> {
-                    logger.w("Reader", "Progress conflict (HTTP 409) for bookId=${book.id}")
-                    val conflictBody = response.errorBody()?.string()?.let { raw ->
-                        runCatching { json.decodeFromString<SaveProgressResponseDto>(raw) }
-                            .onFailure { err -> logger.w("Reader", "Failed to parse 409 conflict payload", err) }
-                            .getOrNull()
-                    }
-                    if (conflictBody?.serverProgress != null) {
-                        _uiState.update { it.copy(conflictProgress = conflictBody.serverProgress) }
-                    }
-                }
-                else -> {
-                    logger.w("Reader", "Progress save HTTP ${response.code()} for bookId=${book.id}; queued in outbox")
-                    syncManager.enqueueProgressSave(book.id, request)
-                }
-            }
-        }.onFailure { err ->
-            logger.w("Reader", "Progress save offline/failed for bookId=${book.id}; queued in outbox (${err.localizedMessage ?: err.javaClass.simpleName})")
-            syncManager.enqueueProgressSave(book.id, request)
+        val response = try {
+            api.saveProgress(snapshot.bookId, request)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (err: Throwable) {
+            logger.w(
+                "Reader",
+                "Progress save offline/failed for bookId=${snapshot.bookId}; queued in outbox (${err.localizedMessage ?: err.javaClass.simpleName})",
+            )
+            syncManager.enqueueProgressSave(snapshot.bookId, request)
+            return false
         }
-    }
 
-    private companion object {
-        val UTC_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
-            .withZone(ZoneOffset.UTC)
+        return when {
+            response.isSuccessful -> {
+                val serverUpdatedAt = response.body()?.updatedAt?.takeIf { it.isNotBlank() }
+                logger.d(
+                    "Reader",
+                    "Saved remote progress for bookId=${snapshot.bookId} (${snapshot.percent.toInt()}%, force=${snapshot.force})",
+                )
+                if (serverUpdatedAt != null) {
+                    dao.updateProgressUpdatedAt(snapshot.bookId, snapshot.format, serverUpdatedAt)
+                    _uiState.update { st ->
+                        if (st.book?.id == snapshot.bookId && st.file?.id == snapshot.fileId) {
+                            st.copy(baseUpdatedAt = serverUpdatedAt)
+                        } else {
+                            st
+                        }
+                    }
+                }
+                true
+            }
+            response.code() == 409 -> {
+                logger.w("Reader", "Progress conflict (HTTP 409) for bookId=${snapshot.bookId}")
+                val conflictBody = response.errorBody()?.string()?.let { raw ->
+                    runCatching { json.decodeFromString<SaveProgressResponseDto>(raw) }
+                        .onFailure { err -> logger.w("Reader", "Failed to parse 409 conflict payload", err) }
+                        .getOrNull()
+                }
+                if (conflictBody?.serverProgress != null) {
+                    _uiState.update { st ->
+                        if (st.book?.id == snapshot.bookId && st.file?.id == snapshot.fileId) {
+                            st.copy(conflictProgress = conflictBody.serverProgress)
+                        } else {
+                            st
+                        }
+                    }
+                }
+                false
+            }
+            else -> {
+                logger.w("Reader", "Progress save HTTP ${response.code()} for bookId=${snapshot.bookId}; queued in outbox")
+                syncManager.enqueueProgressSave(snapshot.bookId, request)
+                false
+            }
+        }
     }
 }

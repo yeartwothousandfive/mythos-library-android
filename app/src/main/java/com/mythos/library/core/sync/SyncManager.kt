@@ -21,6 +21,8 @@ import com.mythos.library.core.network.SaveProgressRequestDto
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -57,6 +59,44 @@ class SyncManager @Inject constructor(
     private val _syncState = MutableStateFlow(SyncState())
     val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
 
+    private val progressSaveLock = Any()
+    private var activeProgressSaves = 0
+    private var progressIdleSignal: CompletableDeferred<Unit> = CompletableDeferred(Unit)
+
+    /**
+     * Tracks an in-flight reader progress save so a subsequent [syncNow] (for example,
+     * immediately after closing the reader) waits for the save to commit on the server
+     * before fetching `/api/v1/sync`.
+     */
+    fun acquireProgressSaveToken(): AutoCloseable {
+        synchronized(progressSaveLock) {
+            activeProgressSaves++
+            if (activeProgressSaves == 1) {
+                progressIdleSignal = CompletableDeferred()
+            }
+        }
+        var closed = false
+        return AutoCloseable {
+            val toComplete = synchronized(progressSaveLock) {
+                if (closed) return@synchronized null
+                closed = true
+                activeProgressSaves = (activeProgressSaves - 1).coerceAtLeast(0)
+                if (activeProgressSaves == 0) progressIdleSignal else null
+            }
+            toComplete?.complete(Unit)
+        }
+    }
+
+    suspend fun awaitActiveProgressSaves() {
+        while (true) {
+            val signal = synchronized(progressSaveLock) {
+                if (activeProgressSaves == 0) return
+                progressIdleSignal
+            }
+            signal.await()
+        }
+    }
+
     suspend fun syncNow(forceFull: Boolean = false): Result<Unit> {
         val session = authStore.currentSession()
         if (!session.isAuthenticated) {
@@ -67,7 +107,8 @@ class SyncManager @Inject constructor(
         val since = if (forceFull) null else session.lastSyncUtc
         _syncState.value = _syncState.value.copy(isSyncing = true, lastError = null)
         logger.i("Sync", "Starting sync (forceFull=$forceFull, since=${since ?: "none"})")
-        return runCatching {
+        return try {
+            awaitActiveProgressSaves()
             drainOutbox()
 
             val response = api.sync(since)
@@ -94,7 +135,18 @@ class SyncManager @Inject constructor(
 
                 if (bookEntities.isNotEmpty()) dao.upsertBooks(bookEntities)
                 if (fileEntities.isNotEmpty()) dao.upsertBookFiles(fileEntities)
-                if (progressEntities.isNotEmpty()) dao.upsertReadingProgress(progressEntities)
+                if (progressEntities.isNotEmpty()) {
+                    val freshProgress = progressEntities.filter { incoming ->
+                        val existing = dao.getProgressForBookFormat(incoming.bookId, incoming.format)
+                        SyncMappers.shouldOverwriteProgress(
+                            existingUpdatedAt = existing?.updatedAt,
+                            incomingUpdatedAt = incoming.updatedAt,
+                        )
+                    }
+                    if (freshProgress.isNotEmpty()) {
+                        dao.upsertReadingProgress(freshProgress)
+                    }
+                }
 
                 if (payload.fullSync) {
                     dao.clearAnnotations()
@@ -128,12 +180,17 @@ class SyncManager @Inject constructor(
                     "annotations=${annotations.size}, collections=${payload.collections.size}, " +
                     "series=${payload.series.size}, shelves=${payload.smartShelves.size})",
             )
-        }.onFailure { err ->
+            Result.success(Unit)
+        } catch (ce: CancellationException) {
+            _syncState.value = _syncState.value.copy(isSyncing = false)
+            throw ce
+        } catch (err: Throwable) {
             logger.e("Sync", "Sync failed: ${err.localizedMessage ?: err.javaClass.simpleName}", err)
             _syncState.value = _syncState.value.copy(
                 isSyncing = false,
                 lastError = err.localizedMessage ?: "Sync failed",
             )
+            Result.failure(err)
         }
     }
 
@@ -173,7 +230,7 @@ class SyncManager @Inject constructor(
             var failureReason: String? = null
             var failureThrowable: Throwable? = null
 
-            val handled = runCatching {
+            val handled = try {
                 when (item.mutationType) {
                     MUTATION_FAVORITE -> {
                         val res = api.toggleFavorite(item.entityId)
@@ -201,6 +258,11 @@ class SyncManager @Inject constructor(
                     MUTATION_PROGRESS -> {
                         val req = json.decodeFromString<SaveProgressRequestDto>(item.payloadJson)
                         val res = api.saveProgress(item.entityId, req)
+                        if (res.isSuccessful) {
+                            res.body()?.updatedAt?.takeIf { it.isNotBlank() }?.let { serverUpdatedAt ->
+                                dao.updateProgressUpdatedAt(item.entityId, req.format, serverUpdatedAt)
+                            }
+                        }
                         // Drop on success or 409 (conflict handled interactively in reader)
                         val ok = res.isSuccessful || res.code() == 409
                         if (!ok) failureReason = "HTTP ${res.code()}"
@@ -211,10 +273,13 @@ class SyncManager @Inject constructor(
                         true
                     }
                 }
-            }.onFailure { err ->
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
                 failureThrowable = err
                 failureReason = err.localizedMessage ?: err.javaClass.simpleName
-            }.getOrDefault(false)
+                false
+            }
 
             if (handled) {
                 dao.deleteMutation(item.id)

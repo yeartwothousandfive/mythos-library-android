@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -47,5 +48,23 @@ class SyncMappersTest {
         assertEquals("Frank Herbert", entity.authorsDisplay)
         assertTrue(entity.isFavorite)
         assertEquals("1.0 MB", SyncMappers.formatBytes(1024L * 1024L))
+    }
+
+    @Test
+    fun preventsStaleSyncSnapshotFromDowngradingNewerProgressTimestamp() {
+        assertTrue(SyncMappers.shouldOverwriteProgress(null, "2026-12-20 11:16:35"))
+        assertTrue(SyncMappers.shouldOverwriteProgress("", "2026-12-20 11:16:35"))
+        assertTrue(SyncMappers.shouldOverwriteProgress("2026-12-20 11:16:35", "2026-12-20 11:16:39"))
+        assertTrue(SyncMappers.shouldOverwriteProgress("2026-12-20 11:16:39", "2026-12-20T11:16:39Z"))
+        assertFalse(SyncMappers.shouldOverwriteProgress("2026-12-20 11:16:39", "2026-12-20 11:16:35"))
+        assertFalse(SyncMappers.shouldOverwriteProgress("2026-12-20 11:16:39", ""))
+    }
+
+    @Test
+    fun picksLatestUtcTimestampAcrossSqlAndIsoFormats() {
+        assertNull(SyncMappers.latestTimestamp(null, ""))
+        assertEquals("2026-12-20 11:16:39", SyncMappers.latestTimestamp(null, "2026-12-20 11:16:39"))
+        assertEquals("2026-12-20 11:16:39", SyncMappers.latestTimestamp("2026-12-20 11:16:35", "2026-12-20 11:16:39"))
+        assertEquals("2026-12-20T11:16:40Z", SyncMappers.latestTimestamp("2026-12-20 11:16:39", "2026-12-20T11:16:40Z"))
     }
 }

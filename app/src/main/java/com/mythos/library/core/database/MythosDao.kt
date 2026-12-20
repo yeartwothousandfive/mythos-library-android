@@ -84,6 +84,9 @@ interface MythosDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertReadingProgress(progress: List<ReadingProgressEntity>)
 
+    @Query("UPDATE reading_progress SET updatedAt = :updatedAt WHERE bookId = :bookId AND format = :format")
+    suspend fun updateProgressUpdatedAt(bookId: Long, format: String, updatedAt: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAnnotations(annotations: List<AnnotationEntity>)
 

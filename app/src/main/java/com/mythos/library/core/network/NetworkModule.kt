@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -102,6 +103,7 @@ class MythosApiInterceptor(
     private val userAgent: String,
     private val statusTracker: ServerStatusTracker,
     private val logCallback: ((LogLevel, String, String) -> Unit)? = null,
+    private val retryBackoffMs: Long = RETRY_BACKOFF_MS,
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -159,13 +161,18 @@ class MythosApiInterceptor(
                 val response = try {
                     chain.proceed(request)
                 } catch (ioe: IOException) {
+                    if (chain.call().isCanceled()) {
+                        throw ioe
+                    }
                     if (isIdempotentGet && attempt <= MAX_COLD_START_RETRIES) {
                         logCallback?.invoke(
                             LogLevel.WARN,
                             "HTTP",
                             "$displayTarget error (${ioe.javaClass.simpleName}: ${ioe.message}); retry $attempt/$MAX_COLD_START_RETRIES",
                         )
-                        Thread.sleep(attempt * RETRY_BACKOFF_MS)
+                        if (!sleepForRetry(chain.call(), attempt * retryBackoffMs)) {
+                            throw IOException("Canceled", ioe)
+                        }
                         continue
                     }
                     val elapsedMs = System.currentTimeMillis() - startedAtMs
@@ -183,13 +190,19 @@ class MythosApiInterceptor(
                 }
 
                 if (isIdempotentGet && response.code in RETRYABLE_CODES && attempt <= MAX_COLD_START_RETRIES) {
+                    if (chain.call().isCanceled()) {
+                        response.close()
+                        throw IOException("Canceled")
+                    }
                     logCallback?.invoke(
                         LogLevel.WARN,
                         "HTTP",
                         "$displayTarget -> HTTP ${response.code}; cold-start retry $attempt/$MAX_COLD_START_RETRIES",
                     )
                     response.close()
-                    Thread.sleep(attempt * RETRY_BACKOFF_MS)
+                    if (!sleepForRetry(chain.call(), attempt * retryBackoffMs)) {
+                        throw IOException("Canceled")
+                    }
                     continue
                 }
 
@@ -227,11 +240,29 @@ class MythosApiInterceptor(
         }
     }
 
+    private fun sleepForRetry(call: Call, durationMs: Long): Boolean {
+        if (call.isCanceled()) return false
+        if (durationMs <= 0L) return true
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(durationMs)
+        while (true) {
+            if (call.isCanceled()) return false
+            val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
+            if (remainingMs <= 0L) return !call.isCanceled()
+            try {
+                Thread.sleep(minOf(remainingMs, CANCEL_POLL_INTERVAL_MS))
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
+        }
+    }
+
     companion object {
         const val PLACEHOLDER_HOST = "mythos.invalid"
         const val PLACEHOLDER_BASE_URL = "https://$PLACEHOLDER_HOST/"
         private const val MAX_COLD_START_RETRIES = 2
         private const val RETRY_BACKOFF_MS = 2_000L
+        private const val CANCEL_POLL_INTERVAL_MS = 50L
         private val RETRYABLE_CODES = setOf(502, 503, 504)
     }
 }
@@ -319,11 +350,13 @@ object NetworkModule {
                 appLogger.log(level, "Storage", "$target -> HTTP ${response.code} (${elapsedMs}ms$sizePart)$errorSnippet")
                 response
             } catch (ioe: IOException) {
-                val elapsedMs = System.currentTimeMillis() - startedAtMs
-                appLogger.e(
-                    "Storage",
-                    "$target failed after ${elapsedMs}ms (${ioe.javaClass.simpleName}: ${ioe.message})",
-                )
+                if (!chain.call().isCanceled()) {
+                    val elapsedMs = System.currentTimeMillis() - startedAtMs
+                    appLogger.e(
+                        "Storage",
+                        "$target failed after ${elapsedMs}ms (${ioe.javaClass.simpleName}: ${ioe.message})",
+                    )
+                }
                 throw ioe
             }
         }

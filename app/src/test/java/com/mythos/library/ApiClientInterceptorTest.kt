@@ -14,8 +14,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 class ApiClientInterceptorTest {
 
@@ -139,5 +144,92 @@ class ApiClientInterceptorTest {
         assertFalse(httpLog.third.contains("secret_value_123"))
         assertTrue(httpLog.third.contains("db timeout"))
         assertTrue(httpLog.third.contains("[REDACTED]"))
+    }
+
+    @Test
+    fun doesNotRetryOrLogErrorWhenGetCallIsCanceled() {
+        val logged = mutableListOf<Triple<LogLevel, String, String>>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor(
+                MythosApiInterceptor(
+                    serverUrlProvider = { server.url("/").toString().trimEnd('/') },
+                    bearerTokenProvider = { "mythos_m1_testtoken1234567890" },
+                    userAgent = "MythosAndroid/1.0.0",
+                    statusTracker = ServerStatusTracker(),
+                    logCallback = { level, tag, msg -> logged.add(Triple(level, tag, msg)) },
+                    retryBackoffMs = 5_000L,
+                ),
+            )
+            .build()
+
+        val req = Request.Builder()
+            .url("${MythosApiInterceptor.PLACEHOLDER_BASE_URL}api/v1/books/240001/cover")
+            .get()
+            .build()
+
+        val call = client.newCall(req)
+        call.cancel()
+
+        val startedMs = System.currentTimeMillis()
+        try {
+            call.execute()
+            fail("Expected canceled call to throw IOException")
+        } catch (_: IOException) {
+            // Expected
+        }
+        val elapsedMs = System.currentTimeMillis() - startedMs
+
+        assertTrue("Canceled call should fail promptly without retry sleep (took ${elapsedMs}ms)", elapsedMs < 1_000L)
+        assertEquals(0, server.requestCount)
+        assertTrue("Canceled call must not emit WARN/ERROR logs: $logged", logged.none { it.first == LogLevel.WARN || it.first == LogLevel.ERROR })
+    }
+
+    @Test
+    fun abortsRetryBackoffPromptlyWhenCallCanceledDuringColdStartRetry() {
+        server.enqueue(MockResponse().setResponseCode(503).setBody("waking up"))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"ok":true}"""))
+
+        val retryLogged = CountDownLatch(1)
+        val client = OkHttpClient.Builder()
+            .addInterceptor(
+                MythosApiInterceptor(
+                    serverUrlProvider = { server.url("/").toString().trimEnd('/') },
+                    bearerTokenProvider = { "mythos_m1_testtoken1234567890" },
+                    userAgent = "MythosAndroid/1.0.0",
+                    statusTracker = ServerStatusTracker(),
+                    logCallback = { level, _, msg ->
+                        if (level == LogLevel.WARN && msg.contains("cold-start retry")) {
+                            retryLogged.countDown()
+                        }
+                    },
+                    retryBackoffMs = 5_000L,
+                ),
+            )
+            .build()
+
+        val req = Request.Builder()
+            .url("${MythosApiInterceptor.PLACEHOLDER_BASE_URL}api/v1/books/1/cover")
+            .get()
+            .build()
+
+        val call = client.newCall(req)
+        val cancelThread = thread {
+            if (retryLogged.await(3, TimeUnit.SECONDS)) {
+                call.cancel()
+            }
+        }
+
+        val startedMs = System.currentTimeMillis()
+        try {
+            call.execute()
+            fail("Expected canceled retry call to throw IOException")
+        } catch (_: IOException) {
+            // Expected
+        }
+        cancelThread.join(2_000L)
+        val elapsedMs = System.currentTimeMillis() - startedMs
+
+        assertTrue("Retry backoff should abort promptly on cancel (took ${elapsedMs}ms)", elapsedMs < 2_000L)
+        assertEquals(1, server.requestCount)
     }
 }

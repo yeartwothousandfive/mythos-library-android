@@ -132,6 +132,36 @@ object SyncMappers {
         bookCount = dto.bookCount,
     )
 
+    fun normalizeUtcTimestamp(raw: String?): String =
+        raw?.trim().orEmpty().replace('T', ' ').removeSuffix("Z").trim()
+
+    /**
+     * Returns true when an incoming server progress snapshot should replace the local Room row.
+     * Prevents a concurrent `/api/v1/sync` snapshot taken before an in-flight `POST /progress`
+     * commit from downgrading the newer server-confirmed `updated_at`.
+     */
+    fun shouldOverwriteProgress(existingUpdatedAt: String?, incomingUpdatedAt: String?): Boolean {
+        val existing = normalizeUtcTimestamp(existingUpdatedAt)
+        val incoming = normalizeUtcTimestamp(incomingUpdatedAt)
+        if (existing.isEmpty()) return true
+        if (incoming.isEmpty()) return false
+        return incoming >= existing
+    }
+
+    /**
+     * Returns the newer of two server-issued UTC timestamps, or null if both are blank.
+     */
+    fun latestTimestamp(first: String?, second: String?): String? {
+        val firstTrimmed = first?.trim()?.takeIf { it.isNotEmpty() }
+        val secondTrimmed = second?.trim()?.takeIf { it.isNotEmpty() }
+        return when {
+            firstTrimmed == null -> secondTrimmed
+            secondTrimmed == null -> firstTrimmed
+            normalizeUtcTimestamp(secondTrimmed) > normalizeUtcTimestamp(firstTrimmed) -> secondTrimmed
+            else -> firstTrimmed
+        }
+    }
+
     fun formatBytes(bytes: Long): String {
         if (bytes < 1024L) return "$bytes B"
         val kb = bytes / 1024.0
