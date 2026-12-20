@@ -182,7 +182,7 @@ class ReaderSelectionToolbar : TextToolbar {
     }
 }
 
-private sealed interface PendingSelectionAction {
+internal sealed interface PendingSelectionAction {
     data class Highlight(val color: HighlightColor, val openNoteEditor: Boolean) : PendingSelectionAction
     data object Copy : PendingSelectionAction
 }
@@ -224,7 +224,7 @@ class SelectionCaptureClipboard(
     }
 }
 
-class ReaderSelectionHost(
+class ReaderSelectionHost internal constructor(
     val toolbar: ReaderSelectionToolbar,
     val clipboard: SelectionCaptureClipboard,
     private val setPendingAction: (PendingSelectionAction?) -> Unit,
