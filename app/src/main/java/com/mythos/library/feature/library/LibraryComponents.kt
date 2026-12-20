@@ -27,9 +27,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,15 +40,8 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
 import com.mythos.library.core.database.BookEntity
 import com.mythos.library.core.ui.components.MythosEmblem
-
-fun resolveCoverUrl(serverUrl: String, coverPath: String?): String? {
-    if (coverPath.isNullOrBlank() || serverUrl.isBlank()) return null
-    return if (coverPath.startsWith("http://") || coverPath.startsWith("https://")) {
-        coverPath
-    } else {
-        "${serverUrl.trimEnd('/')}/${coverPath.trimStart('/')}"
-    }
-}
+import com.mythos.library.core.ui.components.formatStatusLabel
+import com.mythos.library.core.ui.components.resolveCoverUrl
 
 @Composable
 fun BookCoverArtwork(
@@ -53,7 +49,9 @@ fun BookCoverArtwork(
     book: BookEntity,
     modifier: Modifier = Modifier,
 ) {
-    val fullUrl = if (book.hasCover) resolveCoverUrl(serverUrl, book.coverUrl) else null
+    val fullUrl = remember(serverUrl, book.hasCover, book.coverUrl) {
+        if (book.hasCover) resolveCoverUrl(serverUrl, book.coverUrl) else null
+    }
     Surface(
         modifier = modifier.clip(RoundedCornerShape(12.dp)),
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -115,7 +113,7 @@ fun BookGridCard(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Column(modifier = Modifier.padding(8.dp)) {
@@ -130,40 +128,22 @@ fun BookGridCard(
                     modifier = Modifier.fillMaxSize(),
                 )
                 if (isDownloaded) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DownloadDone,
-                            contentDescription = "Available offline",
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier
-                                .padding(4.dp)
-                                .size(14.dp),
-                        )
-                    }
+                    CoverCornerBadge(
+                        icon = Icons.Rounded.DownloadDone,
+                        contentDescription = "Available offline",
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.align(Alignment.TopEnd),
+                    )
                 }
                 if (book.isFavorite) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Favorite,
-                            contentDescription = "Favorite",
-                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier
-                                .padding(4.dp)
-                                .size(14.dp),
-                        )
-                    }
+                    CoverCornerBadge(
+                        icon = Icons.Rounded.Favorite,
+                        contentDescription = "Favorite",
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.align(Alignment.TopStart),
+                    )
                 }
             }
 
@@ -210,7 +190,7 @@ fun BookListRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Row(
@@ -279,11 +259,26 @@ fun BookListRow(
     }
 }
 
-fun formatStatusLabel(status: String): String = when (status) {
-    "not_started" -> "Unread"
-    "reading" -> "Reading"
-    "paused" -> "Paused"
-    "finished" -> "Finished"
-    "abandoned" -> "Abandoned"
-    else -> status.replaceFirstChar { it.uppercase() }
+@Composable
+private fun CoverCornerBadge(
+    icon: ImageVector,
+    contentDescription: String,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = containerColor,
+        modifier = modifier.padding(6.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = contentColor,
+            modifier = Modifier
+                .padding(4.dp)
+                .size(14.dp),
+        )
+    }
 }

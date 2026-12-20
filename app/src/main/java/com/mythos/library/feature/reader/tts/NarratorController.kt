@@ -4,22 +4,18 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.media.AudioAttributes
 import android.media.AudioFocusRequest
-import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
-import android.media.PlaybackParams
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.ContextCompat
 import com.k2fsa.sherpa.onnx.GeneratedAudio
 import com.k2fsa.sherpa.onnx.OfflineTts
-import com.k2fsa.sherpa.onnx.OfflineTtsConfig
-import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
-import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
+import com.mythos.library.core.common.shortMessage
 import com.mythos.library.core.logging.AppLogger
+import com.mythos.library.feature.reader.ReaderHelpers
 import com.mythos.library.feature.reader.engine.BookContent
 import com.mythos.library.feature.reader.engine.BookLocations
 import com.mythos.library.feature.reader.engine.Locator
@@ -41,9 +37,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
 sealed interface NarratorBookSource {
@@ -291,13 +285,7 @@ class NarratorController(
         }
         syncPassageToReader(current.passages[clamped], jumpReader = true)
         if (autoPlay) {
-            playbackJob?.cancel()
-            stopImmediateAudio()
-            if (requestAudioFocus()) {
-                registerNoisyReceiver()
-                _state.update { it.copy(isPlaying = true) }
-                launchPlaybackLoop(current.chapterIndex, clamped)
-            }
+            restartPlaybackAt(current.chapterIndex, clamped)
         }
     }
 
@@ -367,12 +355,12 @@ class NarratorController(
     }
 
     fun setSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.5f, 2.5f)
+        val clamped = TtsAudioSupport.clampSpeed(speed)
         scope.launch { voiceRepository.setSpeed(clamped) }
     }
 
     fun setPitch(pitch: Float) {
-        val clamped = pitch.coerceIn(0.75f, 1.5f)
+        val clamped = TtsAudioSupport.clampPitch(pitch)
         scope.launch { voiceRepository.setPitch(clamped) }
     }
 
@@ -496,13 +484,17 @@ class NarratorController(
         }
         syncPassageToReader(loaded.passages[safeIdx], jumpReader = true)
         if (autoPlay) {
-            playbackJob?.cancel()
-            stopImmediateAudio()
-            if (requestAudioFocus()) {
-                registerNoisyReceiver()
-                _state.update { it.copy(isPlaying = true) }
-                launchPlaybackLoop(loaded.chapterIndex, safeIdx)
-            }
+            restartPlaybackAt(loaded.chapterIndex, safeIdx)
+        }
+    }
+
+    private fun restartPlaybackAt(chapterIndex: Int, passageIndex: Int) {
+        playbackJob?.cancel()
+        stopImmediateAudio()
+        if (requestAudioFocus()) {
+            registerNoisyReceiver()
+            _state.update { it.copy(isPlaying = true) }
+            launchPlaybackLoop(chapterIndex, passageIndex)
         }
     }
 
@@ -644,7 +636,7 @@ class NarratorController(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (err: Throwable) {
-                val msg = err.localizedMessage ?: err.javaClass.simpleName
+                val msg = err.shortMessage()
                 logger.e("TTS", "Narration playback failed: $msg", err)
                 abandonAudioFocus()
                 unregisterNoisyReceiver()
@@ -768,34 +760,7 @@ class NarratorController(
         pitch: Float,
         onProgress: (Float) -> Unit,
     ) = withContext(Dispatchers.IO) {
-        val minBuf = AudioTrack.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_FLOAT,
-        ).coerceAtLeast(4096)
-
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build(),
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setSampleRate(sampleRate)
-                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build(),
-            )
-            .setBufferSizeInBytes(minBuf)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
-        if (kotlin.math.abs(pitch - 1.0f) > 0.02f) {
-            runCatching {
-                track.playbackParams = PlaybackParams().setPitch(pitch.coerceIn(0.75f, 1.5f))
-            }
-        }
+        val track = TtsAudioSupport.createFloatPcmAudioTrack(sampleRate, pitch)
         activeAudioTrack = track
         try {
             track.play()
@@ -818,10 +783,7 @@ class NarratorController(
                 delay(140L)
             }
         } finally {
-            runCatching { track.pause() }
-            runCatching { track.flush() }
-            runCatching { track.stop() }
-            runCatching { track.release() }
+            TtsAudioSupport.stopAndReleaseAudioTrack(track)
             if (activeAudioTrack === track) activeAudioTrack = null
         }
     }
@@ -838,20 +800,7 @@ class NarratorController(
         cachedPiperTts = null
         cachedPiperVoiceId = null
 
-        val config = OfflineTtsConfig(
-            model = OfflineTtsModelConfig(
-                vits = OfflineTtsVitsModelConfig(
-                    model = installed.modelPath,
-                    tokens = installed.tokensPath,
-                    dataDir = installed.dataDirPath,
-                ),
-                numThreads = 2,
-                debug = false,
-                provider = "cpu",
-            ),
-            maxNumSentences = 1,
-            silenceScale = 0.2f,
-        )
+        val config = TtsAudioSupport.buildPiperTtsConfig(installed)
         val created = withContext(Dispatchers.Default) {
             OfflineTts(assetManager = null, config = config)
         }
@@ -880,13 +829,9 @@ class NarratorController(
             )
         }
 
-        val targetName = voice.systemVoiceName
-        if (!targetName.isNullOrBlank()) {
-            val matched = runCatching { engine.voices }.getOrNull()?.firstOrNull { it.name == targetName }
-            if (matched != null) engine.voice = matched
-        }
-        engine.setSpeechRate(speed.coerceIn(0.5f, 2.5f))
-        engine.setPitch(pitch.coerceIn(0.75f, 1.5f))
+        TtsAudioSupport.applySystemVoice(engine, voice.systemVoiceName)
+        engine.setSpeechRate(TtsAudioSupport.clampSpeed(speed))
+        engine.setPitch(TtsAudioSupport.clampPitch(pitch))
 
         val expectedMs = NarratorPassageExtractor.estimatePassageDurationMs(passage.wordCount, speed)
         val tickerJob = launch {
@@ -946,29 +891,10 @@ class NarratorController(
     private suspend fun ensureSystemTts(): TextToSpeech {
         val existing = systemTts
         if (existing != null && systemTtsReady) return existing
-
-        return suspendCancellableCoroutine { cont ->
-            val createdRef = AtomicReference<TextToSpeech?>(null)
-            val created = TextToSpeech(context) { status ->
-                val engine = createdRef.get()
-                if (status == TextToSpeech.SUCCESS && engine != null) {
-                    systemTts = engine
-                    systemTtsReady = true
-                    if (cont.isActive) cont.resume(engine)
-                } else {
-                    runCatching { engine?.shutdown() }
-                    if (cont.isActive) {
-                        cont.cancel(IOException("Android Text-to-Speech engine unavailable on this device"))
-                    }
-                }
-            }
-            createdRef.set(created)
-            cont.invokeOnCancellation {
-                if (!systemTtsReady) {
-                    runCatching { createdRef.getAndSet(null)?.shutdown() }
-                }
-            }
-        }
+        val created = TtsAudioSupport.initSystemTextToSpeech(context)
+        systemTts = created
+        systemTtsReady = true
+        return created
     }
 
     private fun stopImmediateAudio() {
@@ -1016,7 +942,7 @@ class NarratorController(
                 val total = source.paragraphs.size.coerceAtLeast(1)
                 val paraIdx = passage.blockIndex.coerceIn(0, total - 1)
                 val fraction = if (total > 1) paraIdx.toDouble() / (total - 1) else 1.0
-                val posJson = """{"paraIndex":$paraIdx,"fraction":$fraction}"""
+                val posJson = ReaderHelpers.encodeTxtPosition(paraIdx, fraction)
                 onSyncPosition(posJson, fraction * 100.0, "Para ${paraIdx + 1} / $total", jumpReader)
             }
             null -> Unit
@@ -1069,12 +995,7 @@ class NarratorController(
 
     private fun requestAudioFocus(): Boolean {
         val req = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build(),
-            )
+            .setAudioAttributes(TtsAudioSupport.speechAudioAttributes())
             .setAcceptsDelayedFocusGain(false)
             .setOnAudioFocusChangeListener(audioFocusListener)
             .build()

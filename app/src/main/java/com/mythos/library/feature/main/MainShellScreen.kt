@@ -5,15 +5,12 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.BugReport
@@ -23,10 +20,6 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,7 +31,6 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,7 +39,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -56,33 +47,43 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.mythos.library.core.annotations.AnnotationActionController
 import com.mythos.library.core.annotations.AnnotationRepository
-import com.mythos.library.core.annotations.AnnotationType
 import com.mythos.library.core.annotations.HighlightColor
+import com.mythos.library.core.common.shortMessage
 import com.mythos.library.core.crypto.AuthSession
 import com.mythos.library.core.crypto.SecureAuthStore
 import com.mythos.library.core.database.AnnotationEntity
+import com.mythos.library.core.database.BookEntity
+import com.mythos.library.core.database.CollectionEntity
 import com.mythos.library.core.database.DownloadEntity
 import com.mythos.library.core.database.MythosDao
+import com.mythos.library.core.database.SeriesEntity
+import com.mythos.library.core.database.SmartShelfEntity
 import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.network.MythosApiService
 import com.mythos.library.core.sync.SyncManager
 import com.mythos.library.core.sync.SyncMappers
 import com.mythos.library.core.transfer.StagedUpload
 import com.mythos.library.core.transfer.TransferManager
+import com.mythos.library.core.ui.components.ConfirmActionDialog
 import com.mythos.library.core.ui.components.MythosTopBarBrandTitle
+import com.mythos.library.core.ui.components.WakingServerBanner
+import com.mythos.library.feature.annotations.AnnotationEditorHost
 import com.mythos.library.feature.annotations.AnnotationEditorMode
-import com.mythos.library.feature.annotations.AnnotationEditorSheet
-import com.mythos.library.feature.annotations.DeleteAnnotationConfirmDialog
+import com.mythos.library.feature.annotations.toEditMode
 import com.mythos.library.feature.browse.BrowseScreen
 import com.mythos.library.feature.detail.BookDetailScreen
 import com.mythos.library.feature.downloads.DownloadsScreen
 import com.mythos.library.feature.home.HomeScreen
 import com.mythos.library.feature.library.LibraryScreen
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
 import javax.inject.Inject
@@ -98,12 +99,31 @@ private enum class TopTab(val label: String, val icon: ImageVector) {
 class MainShellViewModel @Inject constructor(
     private val api: MythosApiService,
     private val authStore: SecureAuthStore,
-    private val annotationRepository: AnnotationRepository,
-    val dao: MythosDao,
+    annotationRepository: AnnotationRepository,
+    dao: MythosDao,
     val syncManager: SyncManager,
     val transferManager: TransferManager,
     private val logger: AppLogger,
 ) : ViewModel() {
+
+    private val sharePolicy = SharingStarted.WhileSubscribed(5_000L)
+
+    val allBooks: StateFlow<List<BookEntity>> =
+        dao.observeAllBooks().stateIn(viewModelScope, sharePolicy, emptyList())
+    val continueReading: StateFlow<List<BookEntity>> =
+        dao.observeContinueReading().stateIn(viewModelScope, sharePolicy, emptyList())
+    val collections: StateFlow<List<CollectionEntity>> =
+        dao.observeCollections().stateIn(viewModelScope, sharePolicy, emptyList())
+    val series: StateFlow<List<SeriesEntity>> =
+        dao.observeSeries().stateIn(viewModelScope, sharePolicy, emptyList())
+    val smartShelves: StateFlow<List<SmartShelfEntity>> =
+        dao.observeSmartShelves().stateIn(viewModelScope, sharePolicy, emptyList())
+    val annotations: StateFlow<List<AnnotationEntity>> =
+        dao.observeAllAnnotations().stateIn(viewModelScope, sharePolicy, emptyList())
+    val downloads: StateFlow<List<DownloadEntity>> =
+        dao.observeDownloads().stateIn(viewModelScope, sharePolicy, emptyList())
+    val pendingMutations: StateFlow<Int> =
+        dao.observePendingMutationCount().stateIn(viewModelScope, sharePolicy, 0)
 
     private val _pendingUploads = MutableStateFlow<List<StagedUpload>>(emptyList())
     val pendingUploads: StateFlow<List<StagedUpload>> = _pendingUploads.asStateFlow()
@@ -111,75 +131,24 @@ class MainShellViewModel @Inject constructor(
     private val _uploadNotice = MutableStateFlow<String?>(null)
     val uploadNotice: StateFlow<String?> = _uploadNotice.asStateFlow()
 
-    private val _isSavingAnnotation = MutableStateFlow(false)
-    val isSavingAnnotation: StateFlow<Boolean> = _isSavingAnnotation.asStateFlow()
+    private val annotationActions = AnnotationActionController(
+        scope = viewModelScope,
+        repository = annotationRepository,
+        onNotice = { _uploadNotice.value = it },
+    )
+    val isSavingAnnotation: StateFlow<Boolean> = annotationActions.isSaving
 
-    fun updateHighlight(item: AnnotationEntity, color: HighlightColor, note: String, onDone: () -> Unit) {
-        viewModelScope.launch {
-            _isSavingAnnotation.value = true
-            annotationRepository.updateHighlight(item.bookId, item.id, color, note)
-                .onSuccess {
-                    _isSavingAnnotation.value = false
-                    _uploadNotice.value = "Highlight updated"
-                    onDone()
-                }
-                .onFailure { err ->
-                    _isSavingAnnotation.value = false
-                    _uploadNotice.value = err.localizedMessage ?: "Could not update highlight"
-                }
-        }
-    }
+    fun updateHighlight(item: AnnotationEntity, color: HighlightColor, note: String, onDone: () -> Unit) =
+        annotationActions.updateHighlight(item, color, note, onDone)
 
-    fun updateNote(item: AnnotationEntity, title: String, body: String, onDone: () -> Unit) {
-        viewModelScope.launch {
-            _isSavingAnnotation.value = true
-            annotationRepository.updateNote(item.bookId, item.id, title, body)
-                .onSuccess {
-                    _isSavingAnnotation.value = false
-                    _uploadNotice.value = "Note updated"
-                    onDone()
-                }
-                .onFailure { err ->
-                    _isSavingAnnotation.value = false
-                    _uploadNotice.value = err.localizedMessage ?: "Could not update note"
-                }
-        }
-    }
+    fun updateNote(item: AnnotationEntity, title: String, body: String, onDone: () -> Unit) =
+        annotationActions.updateNote(item, title, body, onDone)
 
-    fun updateBookmark(item: AnnotationEntity, label: String, onDone: () -> Unit) {
-        viewModelScope.launch {
-            _isSavingAnnotation.value = true
-            annotationRepository.updateBookmark(item.bookId, item.id, label)
-                .onSuccess {
-                    _isSavingAnnotation.value = false
-                    _uploadNotice.value = "Bookmark renamed"
-                    onDone()
-                }
-                .onFailure { err ->
-                    _isSavingAnnotation.value = false
-                    _uploadNotice.value = err.localizedMessage ?: "Could not rename bookmark"
-                }
-        }
-    }
+    fun updateBookmark(item: AnnotationEntity, label: String, onDone: () -> Unit) =
+        annotationActions.updateBookmark(item, label, onDone)
 
-    fun deleteAnnotation(item: AnnotationEntity) {
-        viewModelScope.launch {
-            val result = when (item.type) {
-                AnnotationType.HIGHLIGHT -> annotationRepository.deleteHighlight(item.bookId, item.id)
-                AnnotationType.NOTE -> annotationRepository.deleteNote(item.bookId, item.id)
-                else -> annotationRepository.deleteBookmark(item.bookId, item.id)
-            }
-            result.onSuccess {
-                _uploadNotice.value = when (item.type) {
-                    AnnotationType.HIGHLIGHT -> "Highlight deleted"
-                    AnnotationType.NOTE -> "Note deleted"
-                    else -> "Bookmark removed"
-                }
-            }.onFailure { err ->
-                _uploadNotice.value = err.localizedMessage ?: "Could not delete annotation"
-            }
-        }
-    }
+    fun deleteAnnotation(item: AnnotationEntity) =
+        annotationActions.deleteAnnotation(item)
 
     fun sync(forceFull: Boolean = false) {
         viewModelScope.launch {
@@ -221,8 +190,10 @@ class MainShellViewModel @Inject constructor(
         _pendingUploads.value = emptyList()
         if (list.isNotEmpty()) {
             logger.i("Transfer", "User cancelled ${list.size} staged upload(s)")
+            viewModelScope.launch(Dispatchers.IO) {
+                list.forEach { File(it.cachePath).delete() }
+            }
         }
-        list.forEach { java.io.File(it.cachePath).delete() }
     }
 
     fun consumeUploadNotice() {
@@ -246,7 +217,7 @@ class MainShellViewModel @Inject constructor(
         viewModelScope.launch {
             logger.i("Auth", "User initiated sign-out")
             runCatching { api.logout() }.onFailure { err ->
-                logger.w("Auth", "Remote logout call failed (${err.localizedMessage ?: err.javaClass.simpleName}); clearing local session anyway")
+                logger.w("Auth", "Remote logout call failed (${err.shortMessage()}); clearing local session anyway")
             }
             authStore.clearTokenOnly()
         }
@@ -270,24 +241,25 @@ fun MainShellScreen(
     var notebookEditorMode by remember { mutableStateOf<AnnotationEditorMode?>(null) }
     var notebookPendingDelete by remember { mutableStateOf<AnnotationEntity?>(null) }
 
-    val allBooks by viewModel.dao.observeAllBooks().collectAsStateWithLifecycle(initialValue = emptyList())
-    val continueReading by viewModel.dao.observeContinueReading().collectAsStateWithLifecycle(initialValue = emptyList())
-    val collections by viewModel.dao.observeCollections().collectAsStateWithLifecycle(initialValue = emptyList())
-    val series by viewModel.dao.observeSeries().collectAsStateWithLifecycle(initialValue = emptyList())
-    val smartShelves by viewModel.dao.observeSmartShelves().collectAsStateWithLifecycle(initialValue = emptyList())
-    val annotations by viewModel.dao.observeAllAnnotations().collectAsStateWithLifecycle(initialValue = emptyList())
-    val downloads by viewModel.dao.observeDownloads().collectAsStateWithLifecycle(initialValue = emptyList())
-    val pendingMutations by viewModel.dao.observePendingMutationCount().collectAsStateWithLifecycle(initialValue = 0)
+    val allBooks by viewModel.allBooks.collectAsStateWithLifecycle()
+    val continueReading by viewModel.continueReading.collectAsStateWithLifecycle()
+    val collections by viewModel.collections.collectAsStateWithLifecycle()
+    val series by viewModel.series.collectAsStateWithLifecycle()
+    val smartShelves by viewModel.smartShelves.collectAsStateWithLifecycle()
+    val annotations by viewModel.annotations.collectAsStateWithLifecycle()
+    val downloads by viewModel.downloads.collectAsStateWithLifecycle()
+    val pendingMutations by viewModel.pendingMutations.collectAsStateWithLifecycle()
     val syncState by viewModel.syncManager.syncState.collectAsStateWithLifecycle()
     val pendingUploads by viewModel.pendingUploads.collectAsStateWithLifecycle()
     val uploadNotice by viewModel.uploadNotice.collectAsStateWithLifecycle()
     val isSavingAnnotation by viewModel.isSavingAnnotation.collectAsStateWithLifecycle()
 
-    val downloadedBookIds = downloads
-        .filter { it.status == TransferManager.STATUS_COMPLETED }
-        .map { it.bookId }
-        .toSet()
-    val booksById = allBooks.associateBy { it.id }
+    val downloadedBookIds = remember(downloads) {
+        downloads
+            .filter { it.status == TransferManager.STATUS_COMPLETED }
+            .mapTo(HashSet()) { it.bookId }
+    }
+    val booksById = remember(allBooks) { allBooks.associateBy { it.id } }
 
     val pickUploadLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
@@ -319,20 +291,12 @@ fun MainShellScreen(
         val summary = pendingUploads.joinToString("\n") {
             "• ${it.originalFilename} (${SyncMappers.formatBytes(it.sizeBytes)})"
         }
-        AlertDialog(
-            onDismissRequest = viewModel::cancelPendingUploads,
-            title = { Text("Upload to Mythos Library?") },
-            text = { Text(summary) },
-            confirmButton = {
-                TextButton(onClick = viewModel::confirmPendingUploads) {
-                    Text("Upload")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::cancelPendingUploads) {
-                    Text("Cancel")
-                }
-            },
+        ConfirmActionDialog(
+            title = "Upload to Mythos Library?",
+            message = summary,
+            confirmLabel = "Upload",
+            onConfirm = viewModel::confirmPendingUploads,
+            onDismiss = viewModel::cancelPendingUploads,
         )
     }
 
@@ -439,26 +403,10 @@ fun MainShellScreen(
 
                 Column(modifier = Modifier.weight(1f).fillMaxSize()) {
                     if (isWakingServer) {
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Text(
-                                    text = "Waking up your Mythos server… cached books stay available offline.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                        }
+                        WakingServerBanner(
+                            message = "Waking up your Mythos server… cached books stay available offline.",
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
                     }
 
                     Box(modifier = Modifier.weight(1f).fillMaxSize()) {
@@ -491,17 +439,7 @@ fun MainShellScreen(
                                 booksById = booksById,
                                 onOpenBook = { activeBookId = it },
                                 onOpenAnnotationInReader = { ann ->
-                                    val readyForBook = downloads.filter { dl ->
-                                        dl.bookId == ann.bookId &&
-                                            dl.status == TransferManager.STATUS_COMPLETED &&
-                                            File(dl.localPath).exists()
-                                    }
-                                    val targetDownload = ann.bookFileId?.let { fId ->
-                                        readyForBook.firstOrNull { it.fileId == fId }
-                                    } ?: ann.format?.let { fmt ->
-                                        readyForBook.firstOrNull { it.format.equals(fmt, ignoreCase = true) }
-                                    } ?: readyForBook.firstOrNull()
-
+                                    val targetDownload = TransferManager.findReadyDownloadForAnnotation(downloads, ann)
                                     if (targetDownload != null) {
                                         onOpenReader(ann.bookId, targetDownload.fileId, ann.positionJson)
                                     } else {
@@ -514,11 +452,7 @@ fun MainShellScreen(
                                     }
                                 },
                                 onEditAnnotation = { ann ->
-                                    notebookEditorMode = when (ann.type) {
-                                        AnnotationType.HIGHLIGHT -> AnnotationEditorMode.EditHighlight(ann)
-                                        AnnotationType.NOTE -> AnnotationEditorMode.EditNote(ann)
-                                        else -> AnnotationEditorMode.EditBookmark(ann)
-                                    }
+                                    notebookEditorMode = ann.toEditMode()
                                 },
                                 onDeleteAnnotation = { ann ->
                                     notebookPendingDelete = ann
@@ -539,38 +473,23 @@ fun MainShellScreen(
             }
         }
 
-        val activeNotebookEditor = notebookEditorMode
-        if (activeNotebookEditor != null) {
-            AnnotationEditorSheet(
-                mode = activeNotebookEditor,
-                isSaving = isSavingAnnotation,
-                onDismiss = { notebookEditorMode = null },
-                onUpdateHighlight = { item, color, note ->
-                    viewModel.updateHighlight(item, color, note, onDone = { notebookEditorMode = null })
-                },
-                onUpdateNote = { item, title, body ->
-                    viewModel.updateNote(item, title, body, onDone = { notebookEditorMode = null })
-                },
-                onUpdateBookmark = { item, label ->
-                    viewModel.updateBookmark(item, label, onDone = { notebookEditorMode = null })
-                },
-                onRequestDelete = { item ->
-                    notebookEditorMode = null
-                    notebookPendingDelete = item
-                },
-            )
-        }
-
-        val toDelete = notebookPendingDelete
-        if (toDelete != null) {
-            DeleteAnnotationConfirmDialog(
-                annotation = toDelete,
-                onConfirm = {
-                    viewModel.deleteAnnotation(toDelete)
-                    notebookPendingDelete = null
-                },
-                onDismiss = { notebookPendingDelete = null },
-            )
-        }
+        AnnotationEditorHost(
+            editorMode = notebookEditorMode,
+            pendingDelete = notebookPendingDelete,
+            isSaving = isSavingAnnotation,
+            onDismissEditor = { notebookEditorMode = null },
+            onRequestDelete = { notebookPendingDelete = it },
+            onConfirmDelete = viewModel::deleteAnnotation,
+            onDismissDelete = { notebookPendingDelete = null },
+            onUpdateHighlight = { item, color, note ->
+                viewModel.updateHighlight(item, color, note, onDone = { notebookEditorMode = null })
+            },
+            onUpdateNote = { item, title, body ->
+                viewModel.updateNote(item, title, body, onDone = { notebookEditorMode = null })
+            },
+            onUpdateBookmark = { item, label ->
+                viewModel.updateBookmark(item, label, onDone = { notebookEditorMode = null })
+            },
+        )
     }
 }

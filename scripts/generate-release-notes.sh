@@ -3,13 +3,12 @@ set -euo pipefail
 
 # Generates structured GitHub Release notes with categorized changes (Features,
 # Bug Fixes, Improvements, Maintenance/CI), full commit log, and APK verification.
-# Usage: scripts/generate-release-notes.sh <version_name> <version_code> <apk_filename> <sha256_file> <output_md>
+# Usage: scripts/generate-release-notes.sh <version_name> <version_code> <sha256_file> <output_md>
 
 VERSION_NAME="${1:?version_name required}"
 VERSION_CODE="${2:?version_code required}"
-APK_FILENAME="${3:?apk_filename required}"
-SHA256_FILE="${4:?sha256_file required}"
-OUTPUT_MD="${5:?output_md required}"
+SHA256_FILE="${3:?sha256_file required}"
+OUTPUT_MD="${4:?output_md required}"
 
 CURRENT_TAG="v${VERSION_NAME}"
 REPO_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-yeartwothousandfive/mythos-library-android}"
@@ -58,8 +57,6 @@ while IFS=$'\x1f' read -r short_sha subject || [ -n "${short_sha:-}" ]; do
     esac
 done < <(git log --no-merges --pretty=format:'%h%x1f%s' "$RANGE")
 
-APK_SHA256="$(awk '{print $1}' "$SHA256_FILE" | head -n 1)"
-
 {
     echo "# Mythos Library Android ${CURRENT_TAG}"
     echo ""
@@ -93,15 +90,19 @@ APK_SHA256="$(awk '{print $1}' "$SHA256_FILE" | head -n 1)"
         printf '%s\n' "$OTHERS"
     fi
 
-    echo "## Release Artifact & Verification"
+    echo "## Release Artifacts & Verification"
     echo ""
-    echo "| Field | Value |"
+    echo "- **Version:** \`${VERSION_NAME}\` (versionCode \`${VERSION_CODE}\`)"
+    echo "- **Minimum Android:** Android 8.0+ (API 26+)"
+    echo "- **Signing:** Signed Release APKs (R8 minified, verified via \`apksigner\`)"
+    echo "- **Which APK should I install?** Choose \`arm64-v8a\` for modern 64-bit Android phones/tablets, or \`armeabi-v7a\` for older 32-bit ARM devices."
+    echo ""
+    echo "| APK File | SHA-256 |"
     echo "| :--- | :--- |"
-    echo "| **APK File** | \`${APK_FILENAME}\` |"
-    echo "| **Version** | \`${VERSION_NAME}\` (versionCode \`${VERSION_CODE}\`) |"
-    echo "| **Minimum Android** | Android 8.0+ (API 26+) |"
-    echo "| **Signing** | Signed Release APK (R8 minified, verified via \`apksigner\`) |"
-    echo "| **SHA-256** | \`${APK_SHA256}\` |"
+    while read -r hash file; do
+        [ -z "${hash:-}" ] && continue
+        echo "| \`${file}\` | \`${hash}\` |"
+    done < "$SHA256_FILE"
     echo ""
     echo "Verify integrity after downloading:"
     echo '```bash'

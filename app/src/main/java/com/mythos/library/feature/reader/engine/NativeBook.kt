@@ -10,7 +10,10 @@ class NativeBook(
     private val resourceOwner: Closeable,
 ) : Closeable {
     override fun close() {
-        try { resourceOwner.close() } catch (_: Throwable) {}
+        try {
+            resourceOwner.close()
+        } catch (_: Throwable) {
+        }
     }
 }
 
@@ -20,13 +23,7 @@ object NativeBookLoader {
         val read = FileInputStream(file).use { it.read(header) }
         val zipMagic = read >= 2 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()
         if (zipMagic) {
-            val parser = EpubParser.open(file)
-            return try {
-                NativeBook(parser.read(), parser)
-            } catch (error: Throwable) {
-                try { parser.close() } catch (_: Throwable) {}
-                throw error
-            }
+            return ParserUtils.openBook({ EpubParser.open(file) }, { it.read() })
         }
 
         val mobiMagic = if (read >= 68) String(header, 60, 8, Charsets.US_ASCII) else ""
@@ -34,33 +31,15 @@ object NativeBookLoader {
         val looksLikeMobi = mobiMagic == "BOOKMOBI" || mobiMagic == "TEXtREAd" ||
             lowerName.endsWith(".mobi") || lowerName.endsWith(".azw") || lowerName.endsWith(".azw3")
         if (looksLikeMobi) {
-            val parser = MobiParser.open(file)
-            return try {
-                NativeBook(parser.read(), parser)
-            } catch (error: Throwable) {
-                try { parser.close() } catch (_: Throwable) {}
-                throw error
-            }
+            return ParserUtils.openBook({ MobiParser.open(file) }, { it.read() })
         }
 
         // Last-resort: try EPUB (zip may not have PK magic if malformed/offset) then MOBI.
         val epubAttempt = runCatching {
-            val parser = EpubParser.open(file)
-            try {
-                NativeBook(parser.read(), parser)
-            } catch (error: Throwable) {
-                try { parser.close() } catch (_: Throwable) {}
-                throw error
-            }
+            ParserUtils.openBook({ EpubParser.open(file) }, { it.read() })
         }.getOrNull()
         if (epubAttempt != null) return epubAttempt
 
-        val parser = MobiParser.open(file)
-        return try {
-            NativeBook(parser.read(), parser)
-        } catch (error: Throwable) {
-            try { parser.close() } catch (_: Throwable) {}
-            throw error
-        }
+        return ParserUtils.openBook({ MobiParser.open(file) }, { it.read() })
     }
 }

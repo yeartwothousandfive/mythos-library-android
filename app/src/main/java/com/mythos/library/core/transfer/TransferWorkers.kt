@@ -20,6 +20,9 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.mythos.library.MythosApp
 import com.mythos.library.R
+import com.mythos.library.core.common.shortMessage
+import com.mythos.library.core.common.toHexString
+import com.mythos.library.core.database.AnnotationEntity
 import com.mythos.library.core.database.BookFileEntity
 import com.mythos.library.core.database.DownloadEntity
 import com.mythos.library.core.database.MythosDao
@@ -66,7 +69,7 @@ class TransferManager @Inject constructor(
 
     fun localBookFile(bookId: Long, fileId: Long, format: String): File {
         val dir = File(booksRootDir(), bookId.toString()).apply { mkdirs() }
-        val cleanExt = format.lowercase().replace(Regex("[^a-z0-9]"), "")
+        val cleanExt = format.lowercase().replace(NON_ALNUM_REGEX, "")
         return File(dir, "$fileId.$cleanExt")
     }
 
@@ -171,7 +174,7 @@ class TransferManager @Inject constructor(
                 error("Selected file is empty.")
             }
 
-            val shaHex = digest.digest().joinToString("") { "%02x".format(it) }
+            val shaHex = digest.digest().toHexString()
             val stagedLabel = if (uploadFilename != filename) "$filename as '$uploadFilename'" else "'$filename'"
             logger.i("Transfer", "Staged upload $stagedLabel ($totalBytes bytes, sha256=${shaHex.take(12)}…)")
             StagedUpload(
@@ -181,7 +184,7 @@ class TransferManager @Inject constructor(
                 sha256 = shaHex,
             )
         }.onFailure { err ->
-            logger.e("Transfer", "Failed to stage upload URI: ${err.localizedMessage ?: err.javaClass.simpleName}", err)
+            logger.e("Transfer", "Failed to stage upload URI: ${err.shortMessage()}", err)
         }
     }
 
@@ -238,6 +241,63 @@ class TransferManager @Inject constructor(
         const val STATUS_FAILED = "FAILED"
         const val STATUS_REMOVED = "REMOVED"
         val SUPPORTED_UPLOAD_FORMATS = setOf("epub", "pdf", "cbz", "cbr", "mobi", "azw", "azw3", "txt")
+        private val NON_ALNUM_REGEX = Regex("[^a-z0-9]")
+
+        fun downloadProgressFraction(downloadedBytes: Long, totalBytes: Long): Float =
+            if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+
+        /**
+         * Resolves the best completed offline [DownloadEntity] matching an [AnnotationEntity]'s
+         * preferred fileId or format, falling back to any ready local file for that book.
+         */
+        fun findReadyDownloadForAnnotation(
+            downloads: List<DownloadEntity>,
+            annotation: AnnotationEntity,
+        ): DownloadEntity? {
+            val ready = downloads.filter {
+                it.bookId == annotation.bookId &&
+                    it.status == STATUS_COMPLETED &&
+                    File(it.localPath).exists()
+            }
+            if (ready.isEmpty()) return null
+            annotation.bookFileId?.let { targetId ->
+                ready.firstOrNull { it.fileId == targetId }?.let { return it }
+            }
+            annotation.format?.let { fmt ->
+                ready.firstOrNull { it.format.equals(fmt, ignoreCase = true) }?.let { return it }
+            }
+            return ready.firstOrNull()
+        }
+
+        internal fun resolveTransferUrl(rawUrl: String): String =
+            if (rawUrl.startsWith("/")) {
+                "${MythosApiInterceptor.PLACEHOLDER_BASE_URL.trimEnd('/')}$rawUrl"
+            } else {
+                rawUrl
+            }
+
+        internal fun buildTransferForegroundInfo(
+            context: Context,
+            notificationId: Int,
+            title: String,
+            progress: Int,
+            max: Int = 100,
+            indeterminate: Boolean,
+        ): ForegroundInfo {
+            val notification = NotificationCompat.Builder(context, MythosApp.CHANNEL_TRANSFERS)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle(title)
+                .setOngoing(true)
+                .setSilent(true)
+                .setProgress(max, progress, indeterminate)
+                .build()
+
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ForegroundInfo(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                ForegroundInfo(notificationId, notification)
+            }
+        }
     }
 }
 
@@ -269,7 +329,11 @@ class DownloadBookWorker @AssistedInject constructor(
         val partFile = File("${targetFile.absolutePath}.part")
         logger.i("Transfer", "Starting download bookId=$bookId fileId=$fileId (${format.uppercase()}, declared=${declaredTotal}B)")
 
-        runCatching { setForeground(buildForegroundInfo(fileId.toInt(), "Downloading $title", 0, 100, true)) }
+        runCatching {
+            setForeground(
+                TransferManager.buildTransferForegroundInfo(appContext, fileId.toInt(), "Downloading $title", 0, 100, true),
+            )
+        }
 
         return withContext(Dispatchers.IO) {
             try {
@@ -280,11 +344,7 @@ class DownloadBookWorker @AssistedInject constructor(
                 }
 
                 val totalBytes = if (source.size > 0L) source.size else declaredTotal
-                val downloadUrl = if (source.url.startsWith("/")) {
-                    "${MythosApiInterceptor.PLACEHOLDER_BASE_URL.trimEnd('/')}${source.url}"
-                } else {
-                    source.url
-                }
+                val downloadUrl = TransferManager.resolveTransferUrl(source.url)
                 val client = if (source.requiresAuth) apiClient else storageClient
                 logger.d(
                     "Transfer",
@@ -337,7 +397,16 @@ class DownloadBookWorker @AssistedInject constructor(
                                         0
                                     }
                                     runCatching {
-                                        setForeground(buildForegroundInfo(fileId.toInt(), "Downloading $title", pct, 100, contentLength <= 0L))
+                                        setForeground(
+                                            TransferManager.buildTransferForegroundInfo(
+                                                appContext,
+                                                fileId.toInt(),
+                                                "Downloading $title",
+                                                pct,
+                                                100,
+                                                contentLength <= 0L,
+                                            ),
+                                        )
                                     }
                                     dao.upsertDownload(
                                         DownloadEntity(
@@ -363,7 +432,7 @@ class DownloadBookWorker @AssistedInject constructor(
                     throw IllegalStateException("Downloaded file was empty")
                 }
 
-                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                val actualSha = digest.digest().toHexString()
                 val effectiveExpected = source.sha256.lowercase().ifBlank { expectedSha }
                 if (effectiveExpected.length == 64 && actualSha != effectiveExpected) {
                     throw IllegalStateException(
@@ -393,7 +462,7 @@ class DownloadBookWorker @AssistedInject constructor(
                 logger.i("Transfer", "Download completed bookId=$bookId fileId=$fileId ($bytesReadTotal bytes)")
                 Result.success()
             } catch (e: Throwable) {
-                logger.e("Transfer", "Download failed bookId=$bookId fileId=$fileId: ${e.localizedMessage ?: e.javaClass.simpleName}", e)
+                logger.e("Transfer", "Download failed bookId=$bookId fileId=$fileId: ${e.shortMessage()}", e)
                 partFile.delete()
                 dao.upsertDownload(
                     DownloadEntity(
@@ -411,28 +480,6 @@ class DownloadBookWorker @AssistedInject constructor(
                 )
                 Result.failure()
             }
-        }
-    }
-
-    private fun buildForegroundInfo(
-        notificationId: Int,
-        title: String,
-        progress: Int,
-        max: Int,
-        indeterminate: Boolean,
-    ): ForegroundInfo {
-        val notification = NotificationCompat.Builder(appContext, MythosApp.CHANNEL_TRANSFERS)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(title)
-            .setOngoing(true)
-            .setSilent(true)
-            .setProgress(max, progress, indeterminate)
-            .build()
-
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ForegroundInfo(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            ForegroundInfo(notificationId, notification)
         }
     }
 
@@ -473,7 +520,11 @@ class UploadBookWorker @AssistedInject constructor(
 
         val notifId = (filename.hashCode() and 0x7FFF) + 50_000
         logger.i("Transfer", "Starting upload '$filename' ($sizeBytes bytes)")
-        runCatching { setForeground(buildForegroundInfo(notifId, "Uploading $filename", 0, true)) }
+        runCatching {
+            setForeground(
+                TransferManager.buildTransferForegroundInfo(appContext, notifId, "Uploading $filename", 0, 100, true),
+            )
+        }
 
         var uploadId: String? = null
         return withContext(Dispatchers.IO) {
@@ -495,11 +546,7 @@ class UploadBookWorker @AssistedInject constructor(
                     "Transfer",
                     "Upload init succeeded '$filename' (uploadId=${initBody.uploadId}, requiresAuth=${initBody.requiresAuth})",
                 )
-                val putUrl = if (initBody.uploadUrl.startsWith("/")) {
-                    "${MythosApiInterceptor.PLACEHOLDER_BASE_URL.trimEnd('/')}${initBody.uploadUrl}"
-                } else {
-                    initBody.uploadUrl
-                }
+                val putUrl = TransferManager.resolveTransferUrl(initBody.uploadUrl)
                 val contentType = initBody.headers["Content-Type"] ?: "application/octet-stream"
                 val streamingBody = object : RequestBody() {
                     override fun contentType() = contentType.toMediaTypeOrNull()
@@ -519,7 +566,16 @@ class UploadBookWorker @AssistedInject constructor(
                                     lastNotify = now
                                     val pct = ((sent * 100) / sizeBytes).toInt().coerceIn(0, 100)
                                     runCatching {
-                                        setForegroundAsync(buildForegroundInfo(notifId, "Uploading $filename", pct, false))
+                                        setForegroundAsync(
+                                            TransferManager.buildTransferForegroundInfo(
+                                                appContext,
+                                                notifId,
+                                                "Uploading $filename",
+                                                pct,
+                                                100,
+                                                false,
+                                            ),
+                                        )
                                     }
                                 }
                             }
@@ -562,38 +618,17 @@ class UploadBookWorker @AssistedInject constructor(
                 syncManager.syncNow(forceFull = false)
                 Result.success()
             } catch (e: Throwable) {
-                logger.e("Transfer", "Upload failed '$filename': ${e.localizedMessage ?: e.javaClass.simpleName}", e)
+                logger.e("Transfer", "Upload failed '$filename': ${e.shortMessage()}", e)
                 uploadId?.let { id ->
                     logger.w("Transfer", "Aborting failed uploadId=$id")
                     runCatching { api.uploadAbort(UploadAbortRequestDto(id)) }.onFailure { abortErr ->
-                        logger.w("Transfer", "Upload abort failed for uploadId=$id: ${abortErr.localizedMessage ?: abortErr.javaClass.simpleName}")
+                        logger.w("Transfer", "Upload abort failed for uploadId=$id: ${abortErr.shortMessage()}")
                     }
                 }
                 Result.failure(Data.Builder().putString("error", e.localizedMessage ?: "Upload failed").build())
             } finally {
                 file.delete()
             }
-        }
-    }
-
-    private fun buildForegroundInfo(
-        notificationId: Int,
-        title: String,
-        progress: Int,
-        indeterminate: Boolean,
-    ): ForegroundInfo {
-        val notification = NotificationCompat.Builder(appContext, MythosApp.CHANNEL_TRANSFERS)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(title)
-            .setOngoing(true)
-            .setSilent(true)
-            .setProgress(100, progress, indeterminate)
-            .build()
-
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ForegroundInfo(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            ForegroundInfo(notificationId, notification)
         }
     }
 

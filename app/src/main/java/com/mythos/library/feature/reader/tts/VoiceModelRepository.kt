@@ -1,8 +1,6 @@
 package com.mythos.library.feature.reader.tts
 
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.os.Bundle
@@ -16,9 +14,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.k2fsa.sherpa.onnx.OfflineTts
-import com.k2fsa.sherpa.onnx.OfflineTtsConfig
-import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
-import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
+import com.mythos.library.core.common.shortMessage
 import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.network.StorageClient
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -44,7 +40,6 @@ import java.io.File
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
@@ -91,8 +86,8 @@ class VoiceModelRepository @Inject constructor(
     val preferencesFlow: Flow<NarratorPreferences> = context.narratorDataStore.data.map { prefs ->
         NarratorPreferences(
             selectedVoiceId = prefs[KEY_SELECTED_VOICE_ID] ?: NarratorVoiceCatalog.SYSTEM_DEFAULT_ID,
-            speed = (prefs[KEY_SPEED] ?: 1.0f).coerceIn(0.5f, 2.5f),
-            pitch = (prefs[KEY_PITCH] ?: 1.0f).coerceIn(0.75f, 1.5f),
+            speed = TtsAudioSupport.clampSpeed(prefs[KEY_SPEED] ?: 1.0f),
+            pitch = TtsAudioSupport.clampPitch(prefs[KEY_PITCH] ?: 1.0f),
             autoAdvanceChapters = prefs[KEY_AUTO_ADVANCE] ?: true,
         )
     }
@@ -161,14 +156,14 @@ class VoiceModelRepository @Inject constructor(
     }
 
     suspend fun setSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.5f, 2.5f)
+        val clamped = TtsAudioSupport.clampSpeed(speed)
         context.narratorDataStore.edit { prefs ->
             prefs[KEY_SPEED] = clamped
         }
     }
 
     suspend fun setPitch(pitch: Float) {
-        val clamped = pitch.coerceIn(0.75f, 1.5f)
+        val clamped = TtsAudioSupport.clampPitch(pitch)
         context.narratorDataStore.edit { prefs ->
             prefs[KEY_PITCH] = clamped
         }
@@ -268,7 +263,7 @@ class VoiceModelRepository @Inject constructor(
                 _installStates.update { it + (voiceId to VoiceInstallState.NotInstalled) }
                 throw ce
             } catch (err: Throwable) {
-                val msg = err.localizedMessage ?: err.javaClass.simpleName
+                val msg = err.shortMessage()
                 logger.e("TTS", "Failed installing voice '${voice.displayName}': $msg", err)
                 _installStates.update { it + (voiceId to VoiceInstallState.Failed(msg)) }
             } finally {
@@ -340,7 +335,7 @@ class VoiceModelRepository @Inject constructor(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (err: Throwable) {
-                val msg = err.localizedMessage ?: err.javaClass.simpleName
+                val msg = err.shortMessage()
                 logger.w("TTS", "Sample playback failed for '${voice.displayName}': $msg", err)
                 _sampleError.value = "Could not play sample: $msg"
             } finally {
@@ -365,12 +360,7 @@ class VoiceModelRepository @Inject constructor(
         }
         sampleMediaPlayer = null
 
-        sampleAudioTrack?.let { track ->
-            runCatching { track.pause() }
-            runCatching { track.flush() }
-            runCatching { track.stop() }
-            runCatching { track.release() }
-        }
+        TtsAudioSupport.stopAndReleaseAudioTrack(sampleAudioTrack)
         sampleAudioTrack = null
 
         sampleSystemTts?.let { tts ->
@@ -384,66 +374,29 @@ class VoiceModelRepository @Inject constructor(
         voice: NarratorVoice,
         installed: VoiceInstallState.Installed,
     ) = withContext(Dispatchers.Default) {
-        val config = OfflineTtsConfig(
-            model = OfflineTtsModelConfig(
-                vits = OfflineTtsVitsModelConfig(
-                    model = installed.modelPath,
-                    tokens = installed.tokensPath,
-                    dataDir = installed.dataDirPath,
-                ),
-                numThreads = 2,
-                debug = false,
-                provider = "cpu",
-            ),
-            maxNumSentences = 1,
-            silenceScale = 0.2f,
-        )
-        val tts = OfflineTts(assetManager = null, config = config)
+        val tts = OfflineTts(assetManager = null, config = TtsAudioSupport.buildPiperTtsConfig(installed))
         try {
             val audio = tts.generate(text = voice.sampleText, sid = 0, speed = 1.0f)
             if (audio.samples.isEmpty()) throw IOException("Synthesizer produced empty sample")
             val sampleRate = audio.sampleRate.coerceAtLeast(8000)
-            val minBuf = AudioTrack.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_FLOAT,
-            ).coerceAtLeast(4096)
-
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build(),
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setSampleRate(sampleRate)
-                        .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build(),
-                )
-                .setBufferSizeInBytes(minBuf)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
+            val track = TtsAudioSupport.createFloatPcmAudioTrack(sampleRate)
             sampleAudioTrack = track
             _sampleLoadingVoiceId.value = null
             _samplePlayingVoiceId.value = voice.id
-            track.play()
-
-            val chunkSize = (sampleRate / 10).coerceAtLeast(1024)
-            var offset = 0
-            while (offset < audio.samples.size && isActive) {
-                val count = minOf(chunkSize, audio.samples.size - offset)
-                val written = track.write(audio.samples, offset, count, AudioTrack.WRITE_BLOCKING)
-                if (written <= 0) break
-                offset += written
+            try {
+                track.play()
+                val chunkSize = (sampleRate / 10).coerceAtLeast(1024)
+                var offset = 0
+                while (offset < audio.samples.size && isActive) {
+                    val count = minOf(chunkSize, audio.samples.size - offset)
+                    val written = track.write(audio.samples, offset, count, AudioTrack.WRITE_BLOCKING)
+                    if (written <= 0) break
+                    offset += written
+                }
+            } finally {
+                TtsAudioSupport.stopAndReleaseAudioTrack(track)
+                if (sampleAudioTrack === track) sampleAudioTrack = null
             }
-            if (isActive) {
-                runCatching { track.stop() }
-            }
-            runCatching { track.release() }
-            sampleAudioTrack = null
         } finally {
             runCatching { tts.free() }
         }
@@ -454,11 +407,25 @@ class VoiceModelRepository @Inject constructor(
         sampleCacheDir.mkdirs()
         val cachedFile = File(sampleCacheDir, "${voice.id}.mp3")
         if (!cachedFile.exists() || cachedFile.length() == 0L) {
+            val tmpFile = File(sampleCacheDir, "${voice.id}.mp3.tmp")
             val req = Request.Builder().url(url).get().build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) throw IOException("Could not load voice sample (HTTP ${resp.code})")
-                val bytes = resp.body?.bytes() ?: throw IOException("Empty sample audio")
-                cachedFile.writeBytes(bytes)
+            try {
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("Could not load voice sample (HTTP ${resp.code})")
+                    val body = resp.body ?: throw IOException("Empty sample audio")
+                    body.byteStream().use { input ->
+                        tmpFile.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+                if (tmpFile.length() <= 0L) throw IOException("Empty sample audio")
+                if (cachedFile.exists()) cachedFile.delete()
+                if (!tmpFile.renameTo(cachedFile)) {
+                    tmpFile.copyTo(cachedFile, overwrite = true)
+                    tmpFile.delete()
+                }
+            } catch (err: Throwable) {
+                tmpFile.delete()
+                throw err
             }
         }
 
@@ -466,12 +433,7 @@ class VoiceModelRepository @Inject constructor(
             val mp = MediaPlayer()
             sampleMediaPlayer = mp
             try {
-                mp.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build(),
-                )
+                mp.setAudioAttributes(TtsAudioSupport.speechAudioAttributes())
                 mp.setDataSource(cachedFile.absolutePath)
                 mp.setOnPreparedListener { player ->
                     _sampleLoadingVoiceId.value = null
@@ -504,21 +466,11 @@ class VoiceModelRepository @Inject constructor(
     }
 
     private suspend fun playSystemVoiceSample(voice: NarratorVoice) {
-        suspendCancellableCoroutine<Unit> { cont ->
-            val ttsRef = AtomicReference<TextToSpeech?>(null)
-            val created = TextToSpeech(context) { status ->
-                val engine = ttsRef.get()
-                if (status != TextToSpeech.SUCCESS || engine == null) {
-                    runCatching { engine?.shutdown() }
-                    if (cont.isActive) cont.resume(Unit)
-                    return@TextToSpeech
-                }
-                sampleSystemTts = engine
-                val targetName = voice.systemVoiceName
-                if (!targetName.isNullOrBlank()) {
-                    val match = runCatching { engine.voices }.getOrNull()?.firstOrNull { it.name == targetName }
-                    if (match != null) engine.voice = match
-                }
+        val engine = TtsAudioSupport.initSystemTextToSpeech(context)
+        sampleSystemTts = engine
+        try {
+            TtsAudioSupport.applySystemVoice(engine, voice.systemVoiceName)
+            suspendCancellableCoroutine<Unit> { cont ->
                 engine.setOnUtteranceProgressListener(
                     object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
@@ -527,79 +479,69 @@ class VoiceModelRepository @Inject constructor(
                         }
 
                         override fun onDone(utteranceId: String?) {
-                            runCatching { engine.shutdown() }
-                            if (sampleSystemTts === engine) sampleSystemTts = null
                             if (cont.isActive) cont.resume(Unit)
                         }
 
                         @Deprecated("Deprecated in Android API")
                         override fun onError(utteranceId: String?) {
-                            runCatching { engine.shutdown() }
-                            if (sampleSystemTts === engine) sampleSystemTts = null
                             if (cont.isActive) cont.resume(Unit)
                         }
 
                         override fun onError(utteranceId: String?, errorCode: Int) {
-                            runCatching { engine.shutdown() }
-                            if (sampleSystemTts === engine) sampleSystemTts = null
                             if (cont.isActive) cont.resume(Unit)
                         }
                     },
                 )
-                val params = Bundle()
-                engine.speak(voice.sampleText, TextToSpeech.QUEUE_FLUSH, params, "sample_${voice.id}")
+                cont.invokeOnCancellation {
+                    runCatching { engine.stop() }
+                }
+                val result = engine.speak(voice.sampleText, TextToSpeech.QUEUE_FLUSH, Bundle(), "sample_${voice.id}")
+                if (result != TextToSpeech.SUCCESS && cont.isActive) {
+                    cont.resume(Unit)
+                }
             }
-            ttsRef.set(created)
-            cont.invokeOnCancellation {
-                val engine = ttsRef.getAndSet(null)
-                runCatching { engine?.stop() }
-                runCatching { engine?.shutdown() }
-                if (sampleSystemTts === engine) sampleSystemTts = null
-            }
+        } finally {
+            runCatching { engine.stop() }
+            runCatching { engine.shutdown() }
+            if (sampleSystemTts === engine) sampleSystemTts = null
         }
     }
 
-    private fun discoverSystemVoices() {
-        val discoveryRef = AtomicReference<TextToSpeech?>(null)
-        val created = TextToSpeech(context) { status ->
-            val engine = discoveryRef.get()
-            try {
-                if (status == TextToSpeech.SUCCESS && engine != null) {
-                    val found = runCatching { engine.voices }.getOrNull()
-                        .orEmpty()
-                        .filter { !it.isNetworkConnectionRequired && it.locale != null }
-                        .sortedWith(
-                            compareByDescending<android.speech.tts.Voice> {
-                                it.locale.language == Locale.getDefault().language
-                            }.thenByDescending { it.quality }
-                                .thenBy { it.locale.displayName }
-                                .thenBy { it.name },
-                        )
-                        .take(12)
-                        .mapIndexed { idx, v ->
-                            val langLabel = v.locale.getDisplayName(Locale.getDefault())
-                            val niceName = formatSystemVoiceLabel(v.name, langLabel, idx)
-                            NarratorVoice(
-                                id = "system:${v.name}",
-                                displayName = niceName,
-                                accentAndGender = langLabel,
-                                description = "Built-in offline Android voice.",
-                                quality = VoiceQuality.SYSTEM,
-                                downloadSizeMb = 0.0,
-                                downloadUrl = null,
-                                sampleUrl = null,
-                                sampleText = "Mythos Library is reading aloud with your device voice.",
-                                engine = VoiceEngine.ANDROID_SYSTEM,
-                                systemVoiceName = v.name,
-                            )
-                        }
-                    _systemVoices.value = listOf(NarratorVoiceCatalog.SYSTEM_DEFAULT_VOICE) + found
+    private suspend fun discoverSystemVoices() {
+        val engine = runCatching { TtsAudioSupport.initSystemTextToSpeech(context) }.getOrNull() ?: return
+        try {
+            val found = runCatching { engine.voices }.getOrNull()
+                .orEmpty()
+                .filter { !it.isNetworkConnectionRequired && it.locale != null }
+                .sortedWith(
+                    compareByDescending<android.speech.tts.Voice> {
+                        it.locale.language == Locale.getDefault().language
+                    }.thenByDescending { it.quality }
+                        .thenBy { it.locale.displayName }
+                        .thenBy { it.name },
+                )
+                .take(12)
+                .mapIndexed { idx, v ->
+                    val langLabel = v.locale.getDisplayName(Locale.getDefault())
+                    val niceName = formatSystemVoiceLabel(v.name, langLabel, idx)
+                    NarratorVoice(
+                        id = "system:${v.name}",
+                        displayName = niceName,
+                        accentAndGender = langLabel,
+                        description = "Built-in offline Android voice.",
+                        quality = VoiceQuality.SYSTEM,
+                        downloadSizeMb = 0.0,
+                        downloadUrl = null,
+                        sampleUrl = null,
+                        sampleText = "Mythos Library is reading aloud with your device voice.",
+                        engine = VoiceEngine.ANDROID_SYSTEM,
+                        systemVoiceName = v.name,
+                    )
                 }
-            } finally {
-                runCatching { engine?.shutdown() }
-            }
+            _systemVoices.value = listOf(NarratorVoiceCatalog.SYSTEM_DEFAULT_VOICE) + found
+        } finally {
+            runCatching { engine.shutdown() }
         }
-        discoveryRef.set(created)
     }
 
     private fun formatSystemVoiceLabel(rawName: String, langLabel: String, idx: Int): String {

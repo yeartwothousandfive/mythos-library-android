@@ -91,21 +91,37 @@ object VoiceArchiveExtractor {
     fun inspectInstalledDir(rootDir: File): ExtractedVoiceModel? {
         if (!rootDir.exists() || !rootDir.isDirectory) return null
 
-        val allFiles = rootDir.walkTopDown().toList()
-        val modelFile = allFiles.firstOrNull { it.isFile && it.name.endsWith(".onnx", ignoreCase = true) && it.length() > 0L }
-            ?: return null
-        val tokensFile = allFiles.firstOrNull { it.isFile && it.name.equals("tokens.txt", ignoreCase = true) && it.length() > 0L }
-            ?: return null
-        val espeakDir = allFiles.firstOrNull { it.isDirectory && it.name.equals("espeak-ng-data", ignoreCase = true) }
-            ?: return null
-        if (espeakDir.listFiles().isNullOrEmpty()) return null
+        var modelFile: File? = null
+        var tokensFile: File? = null
+        var espeakDir: File? = null
+        var totalSize = 0L
 
-        val totalSize = allFiles.filter { it.isFile }.sumOf { it.length() }
+        for (file in rootDir.walkTopDown()) {
+            if (file.isFile) {
+                val len = file.length()
+                totalSize += len
+                if (len > 0L) {
+                    if (modelFile == null && file.name.endsWith(".onnx", ignoreCase = true)) {
+                        modelFile = file
+                    } else if (tokensFile == null && file.name.equals("tokens.txt", ignoreCase = true)) {
+                        tokensFile = file
+                    }
+                }
+            } else if (espeakDir == null && file.isDirectory && file.name.equals("espeak-ng-data", ignoreCase = true)) {
+                espeakDir = file
+            }
+        }
+
+        val resolvedModel = modelFile ?: return null
+        val resolvedTokens = tokensFile ?: return null
+        val resolvedEspeak = espeakDir ?: return null
+        if (resolvedEspeak.listFiles().isNullOrEmpty()) return null
+
         return ExtractedVoiceModel(
             rootDir = rootDir,
-            modelFile = modelFile,
-            tokensFile = tokensFile,
-            espeakDataDir = espeakDir,
+            modelFile = resolvedModel,
+            tokensFile = resolvedTokens,
+            espeakDataDir = resolvedEspeak,
             totalSizeBytes = totalSize,
         )
     }

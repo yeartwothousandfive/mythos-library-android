@@ -7,10 +7,15 @@ import android.os.Build
 import android.util.Log
 import androidx.core.content.FileProvider
 import com.mythos.library.BuildConfig
+import com.mythos.library.core.common.deviceDisplayName
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -155,8 +160,13 @@ class AppLogBuffer(
         }
 
         synchronized(lock) {
+            val combined = if (deque.isEmpty()) {
+                trimmed
+            } else {
+                (trimmed + deque).takeLast(maxEntries)
+            }
             deque.clear()
-            deque.addAll(trimmed)
+            deque.addAll(combined)
             _entries.value = deque.toList()
         }
     }
@@ -213,6 +223,7 @@ class AppLogger @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
     private val fileLock = Any()
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val buffer = AppLogBuffer(maxEntries = AppLogBuffer.DEFAULT_MAX_ENTRIES)
 
     @Volatile
@@ -221,7 +232,7 @@ class AppLogger @Inject constructor(
     val entries: StateFlow<List<LogEntry>> = buffer.entries
 
     init {
-        loadPersistedLogs()
+        ioScope.launch { loadPersistedLogs() }
     }
 
     fun d(tag: String, message: String) = log(LogLevel.DEBUG, tag, message, null)
@@ -235,8 +246,22 @@ class AppLogger @Inject constructor(
         log(LogLevel.ERROR, tag, message, throwable)
 
     fun log(level: LogLevel, tag: String, message: String, throwable: Throwable? = null) {
+        logInternal(level, tag, message, throwable, synchronousPersist = false)
+    }
+
+    private fun logInternal(
+        level: LogLevel,
+        tag: String,
+        message: String,
+        throwable: Throwable?,
+        synchronousPersist: Boolean,
+    ) {
         val entry = buffer.append(level, tag, message, throwable)
-        persistEntry(entry)
+        if (synchronousPersist) {
+            persistEntry(entry)
+        } else {
+            ioScope.launch { persistEntry(entry) }
+        }
         if (BuildConfig.DEBUG || level == LogLevel.WARN || level == LogLevel.ERROR) {
             runCatching {
                 val logTag = "Mythos/${entry.tag}".take(23)
@@ -252,9 +277,11 @@ class AppLogger @Inject constructor(
 
     fun clear() {
         buffer.clear()
-        synchronized(fileLock) {
-            runCatching {
-                activeLogFile().delete()
+        ioScope.launch {
+            synchronized(fileLock) {
+                runCatching {
+                    activeLogFile().delete()
+                }
             }
         }
     }
@@ -265,10 +292,7 @@ class AppLogger @Inject constructor(
         shownEntries: Int? = null,
         totalEntries: Int? = null,
     ): String {
-        val device = listOfNotNull(Build.MANUFACTURER, Build.MODEL)
-            .joinToString(" ")
-            .trim()
-            .ifBlank { "Android" }
+        val device = deviceDisplayName()
         val generatedUtc = AppLogBuffer.TIMESTAMP_FMT.format(Instant.now())
         val filterLabel = levelFilter?.displayLabel ?: "All"
         return buildString {
@@ -346,11 +370,12 @@ class AppLogger @Inject constructor(
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             runCatching {
-                log(
+                logInternal(
                     level = LogLevel.ERROR,
                     tag = "Crash",
                     message = "Uncaught exception on thread '${thread.name}'",
                     throwable = throwable,
+                    synchronousPersist = true,
                 )
             }
             previous?.uncaughtException(thread, throwable)

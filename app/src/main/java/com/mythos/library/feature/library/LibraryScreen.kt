@@ -15,15 +15,12 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ViewList
-import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -36,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.mythos.library.core.database.BookEntity
+import com.mythos.library.core.ui.components.MythosSearchField
 
 private enum class LibraryFilter(val label: String) {
     ALL("All"),
@@ -60,7 +58,7 @@ fun LibraryScreen(
     var gridView by rememberSaveable { mutableStateOf(true) }
 
     val filtered = remember(allBooks, downloadedBookIds, query, filter) {
-        val q = query.trim().lowercase()
+        val q = query.trim()
         allBooks.filter { book ->
             val matchesFilter = when (filter) {
                 LibraryFilter.ALL -> true
@@ -70,9 +68,9 @@ fun LibraryScreen(
                 LibraryFilter.FINISHED -> book.readingStatus == "finished"
             }
             val matchesQuery = q.isEmpty() ||
-                book.title.lowercase().contains(q) ||
-                book.authorsDisplay.lowercase().contains(q) ||
-                (book.seriesName?.lowercase()?.contains(q) == true)
+                book.title.contains(q, ignoreCase = true) ||
+                book.authorsDisplay.contains(q, ignoreCase = true) ||
+                (book.seriesName?.contains(q, ignoreCase = true) == true)
             matchesFilter && matchesQuery
         }
     }
@@ -90,19 +88,10 @@ fun LibraryScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Search title, author, series…") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }) {
-                                Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
-                            }
-                        }
-                    },
-                    singleLine = true,
+                MythosSearchField(
+                    query = query,
+                    onQueryChange = { query = it },
+                    placeholder = "Search title, author, series…",
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = { gridView = !gridView }) {

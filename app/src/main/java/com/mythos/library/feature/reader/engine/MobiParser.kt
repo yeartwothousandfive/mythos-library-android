@@ -133,21 +133,21 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
     }
 
     private fun removeTrailingEntries(input: ByteArray): ByteArray {
-        var bytes = input
+        var end = input.size
         val flags = headers.mobi.trailingFlags.toInt()
         val multiByte = (flags and 1) != 0
         val count = Integer.bitCount(flags ushr 1)
         repeat(count) {
-            if (bytes.isEmpty()) return bytes
-            val length = getVarLenFromEnd(bytes)
-            if (length <= 0 || length > bytes.size) return bytes
-            bytes = bytes.copyOfRange(0, bytes.size - length)
+            if (end <= 0) return ByteArray(0)
+            val length = getVarLenFromEnd(input, end)
+            if (length <= 0 || length > end) return if (end == input.size) input else input.copyOfRange(0, end)
+            end -= length
         }
-        if (multiByte && bytes.isNotEmpty()) {
-            val length = (bytes.last().toInt() and 0b11) + 1
-            if (length <= bytes.size) bytes = bytes.copyOfRange(0, bytes.size - length)
+        if (multiByte && end > 0) {
+            val length = (input[end - 1].toInt() and 0b11) + 1
+            if (length <= end) end -= length
         }
-        return bytes
+        return if (end == input.size) input else input.copyOfRange(0, end)
     }
 
     private fun decompressPalmDoc(input: ByteArray): ByteArray {
@@ -201,10 +201,6 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
     private data class HuffEntry(var value: ByteArray, var decompressed: Boolean)
     private data class HuffCode(val found: Boolean, val codeLength: Int, val value: Int)
 
-    private var huffTable1: Array<HuffCode>? = null
-    private var huffTable2: Array<Pair<Long, Long>?>? = null
-    private var huffDictionary: MutableList<HuffEntry>? = null
-
     private fun setupHuffCdic(): (ByteArray) -> ByteArray {
         huffDecompress?.let { return it }
         val huffRecord = mobiRecord(headers.mobi.huffcdic.toInt())
@@ -250,10 +246,6 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
                 dictionary.add(HuffEntry(data.copyOfRange(a, b), compressed))
             }
         }
-
-        huffTable1 = table1
-        huffTable2 = table2
-        huffDictionary = dictionary
 
         fun decompress(bytes: ByteArray): ByteArray {
             val out = ByteArrayOutputStream(bytes.size * 2)
@@ -322,7 +314,6 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
         val numRecords = header.u32(24).toInt()
         val encoding = header.u32(28).toInt()
         val numCncx = header.u32(52).toInt()
-        val idxt = header.u32(20).toInt()
         val decoder = charsetFor(encoding)
 
         if (indxLength !in 16..header.size) error("Invalid INDX length")
@@ -441,9 +432,9 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
         return value to length
     }
 
-    private fun getVarLenFromEnd(bytes: ByteArray): Int {
+    private fun getVarLenFromEnd(bytes: ByteArray, end: Int = bytes.size): Int {
         var value = 0
-        for (i in maxOf(0, bytes.size - 4) until bytes.size) {
+        for (i in maxOf(0, end - 4) until end) {
             val b = bytes[i].toInt() and 0xFF
             if ((b and 0x80) != 0) value = 0
             value = (value shl 7) or (b and 0x7F)
@@ -503,8 +494,8 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
                     if (number == null) null
                     else BookContent.internalLink(sectionForNumber(number), "filepos$filepos")
                 }
-                href.startsWith("#") -> BookContent.internalLink(chapterIndex, urlDecode(href.substring(1)))
-                isExternalHref(href) && isWebHref(href) -> href
+                href.startsWith("#") -> BookContent.internalLink(chapterIndex, ParserUtils.urlDecode(href.substring(1)))
+                ParserUtils.isExternalHref(href) && ParserUtils.isWebHref(href) -> href
                 else -> null
             }
         }
@@ -512,7 +503,7 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
         val chapters = mobi6Sections.mapIndexed { index, _ ->
             val markup = loadMobi6Text(index)
             val doc = HtmlBlockParser.parseDocument(markup, xhtml = false)
-            val css = inlineCss(doc)
+            val css = ParserUtils.collectInlineStyleCss(doc)
             val parser = HtmlBlockParser(
                 resolveLink = resolveLinkFor(index),
                 resolveImage = { src -> resolveMobiImage(src) },
@@ -529,6 +520,8 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
         }
 
         val toc = runCatching { readMobi6Toc { number -> sectionForNumber(number) } }.getOrNull() ?: emptyList()
+        mobi6TextCache.clear()
+        fullText = null
         val title = headers.title?.takeIf { it.isNotBlank() }
         return BookContent(
             title = title,
@@ -632,7 +625,6 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
     private data class SkelEntry(val index: Int, val numFrag: Int, val offset: Int, val length: Int)
     private data class FragEntry(
         val insertOffset: Int,
-        val selector: String?,
         val index: Int,
         val offset: Int,
         val length: Int,
@@ -640,7 +632,6 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
     private data class Kf8Section(
         val skel: SkelEntry,
         val frags: List<FragEntry>,
-        val fragEnd: Int,
         val length: Int,
     )
 
@@ -672,7 +663,6 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
             val lengthPair = entry.tagMap[6]
             FragEntry(
                 insertOffset = entry.name.toIntOrNull() ?: 0,
-                selector = fragData.cncx[entry.tagMap[2]?.firstOrNull()],
                 index = entry.tagMap[4]?.firstOrNull() ?: 0,
                 offset = lengthPair?.getOrNull(0) ?: 0,
                 length = lengthPair?.getOrNull(1) ?: 0,
@@ -691,7 +681,7 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
                 }
                 previousFragEnd = fragEnd
                 val length = skel.length + frags.sumOf { it.length }
-                add(Kf8Section(skel, frags, fragEnd, length))
+                add(Kf8Section(skel, frags, length))
             }
         }
 
@@ -704,7 +694,7 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
                 val css = collectKf8Css(doc)
                 val parser = HtmlBlockParser(
                     resolveLink = { href -> resolveKf8Href(href, index) },
-                    resolveImage = { src -> resolveKf8Image(src) },
+                    resolveImage = { src -> resolveMobiImage(src) },
                     css = css,
                     trackPaths = false,
                     extraAnchorAttrs = listOf("aid"),
@@ -720,6 +710,8 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
         }
 
         val toc = runCatching { readKf8Toc() }.getOrNull() ?: emptyList()
+        kf8TextCache.clear()
+        if (fdstTable.isEmpty()) fullText = null
         val title = headers.title?.takeIf { it.isNotBlank() }
         return BookContent(
             title = title,
@@ -734,23 +726,32 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
         kf8TextCache[sectionIndex]?.let { return it }
         val section = kf8Sections[sectionIndex]
         val raw = loadRaw(section.skel.offset, section.skel.offset + section.length)
-        var skeleton = if (section.skel.length <= raw.size) {
-            raw.copyOfRange(0, section.skel.length)
-        } else {
-            raw
+        val initialLen = section.skel.length.coerceIn(0, raw.size)
+        if (section.frags.isEmpty()) {
+            val text = String(raw, 0, initialLen, charset)
+            kf8TextCache[sectionIndex] = text
+            return text
         }
+        var totalFragLen = 0
         for (frag in section.frags) {
-            val insertOffset = (frag.insertOffset - section.skel.offset).coerceIn(0, skeleton.size)
             val fragStart = (section.skel.length + frag.offset).coerceIn(0, raw.size)
             val fragEnd = (fragStart + frag.length).coerceIn(fragStart, raw.size)
-            val fragRaw = raw.copyOfRange(fragStart, fragEnd)
-            val next = ByteArray(skeleton.size + fragRaw.size)
-            System.arraycopy(skeleton, 0, next, 0, insertOffset)
-            System.arraycopy(fragRaw, 0, next, insertOffset, fragRaw.size)
-            System.arraycopy(skeleton, insertOffset, next, insertOffset + fragRaw.size, skeleton.size - insertOffset)
-            skeleton = next
+            totalFragLen += fragEnd - fragStart
         }
-        val text = String(skeleton, charset)
+        val buf = ByteArray(initialLen + totalFragLen)
+        System.arraycopy(raw, 0, buf, 0, initialLen)
+        var currentSize = initialLen
+        for (frag in section.frags) {
+            val insertOffset = (frag.insertOffset - section.skel.offset).coerceIn(0, currentSize)
+            val fragStart = (section.skel.length + frag.offset).coerceIn(0, raw.size)
+            val fragLen = (fragStart + frag.length).coerceIn(fragStart, raw.size) - fragStart
+            if (fragLen > 0) {
+                System.arraycopy(buf, insertOffset, buf, insertOffset + fragLen, currentSize - insertOffset)
+                System.arraycopy(raw, fragStart, buf, insertOffset, fragLen)
+                currentSize += fragLen
+            }
+        }
+        val text = String(buf, 0, currentSize, charset)
         kf8TextCache[sectionIndex] = text
         return text
     }
@@ -810,10 +811,7 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
     }
 
     private fun collectKf8Css(doc: Document): SimpleCss {
-        var css = SimpleCss.EMPTY
-        for (style in doc.getElementsByTag("style")) {
-            css += SimpleCss.parse(style.data().ifEmpty { style.html() })
-        }
+        var css = ParserUtils.collectInlineStyleCss(doc)
         for (link in doc.getElementsByTag("link")) {
             if (!link.attr("rel").contains("stylesheet", ignoreCase = true)) continue
             val href = link.attr("href")
@@ -823,14 +821,6 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
                 if (bytes == null) SimpleCss.EMPTY else SimpleCss.parse(String(bytes, charset))
             }
             css += flowCss
-        }
-        return css
-    }
-
-    private fun inlineCss(doc: Document): SimpleCss {
-        var css = SimpleCss.EMPTY
-        for (style in doc.getElementsByTag("style")) {
-            css += SimpleCss.parse(style.data().ifEmpty { style.html() })
         }
         return css
     }
@@ -847,13 +837,17 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
             return BookContent.internalLink(section, anchor)
         }
         if (href.startsWith("#")) {
-            return BookContent.internalLink(currentChapter, urlDecode(href.substring(1)))
+            return BookContent.internalLink(currentChapter, ParserUtils.urlDecode(href.substring(1)))
         }
-        if (isExternalHref(href) && isWebHref(href)) return href
+        if (ParserUtils.isExternalHref(href) && ParserUtils.isWebHref(href)) return href
         return null
     }
 
-    private fun resolveKf8Image(rawSrc: String): String? {
+    // ---------------------------------------------------------------------------------------------
+    // Shared MOBI / KF8 helpers
+    // ---------------------------------------------------------------------------------------------
+
+    private fun resolveMobiImage(rawSrc: String): String? {
         val src = rawSrc.trim()
         if (src.isEmpty()) return null
         if (src.startsWith("kindle:embed:")) {
@@ -869,7 +863,7 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
                 // SVG wrappers in KF8 usually wrap a raster <image xlink:href="kindle:embed:...">.
                 val text = String(bytes, charset)
                 val embedded = KINDLE_EMBED_HREF_REGEX.find(text)?.groupValues?.get(1) ?: return null
-                return resolveKf8Image(embedded)
+                return resolveMobiImage(embedded)
             }
             return "mobi-flow:$id"
         }
@@ -877,21 +871,6 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
             val id = src.removePrefix("recindex:").toIntOrNull() ?: return null
             return "mobi-res:${id - 1}"
         }
-        return null
-    }
-
-    // ---------------------------------------------------------------------------------------------
-    // Shared MOBI helpers
-    // ---------------------------------------------------------------------------------------------
-
-    private fun resolveMobiImage(rawSrc: String): String? {
-        val src = rawSrc.trim()
-        if (src.isEmpty()) return null
-        if (src.startsWith("recindex:")) {
-            val id = src.removePrefix("recindex:").toIntOrNull() ?: return null
-            return "mobi-res:${id - 1}"
-        }
-        if (src.startsWith("kindle:embed:") || src.startsWith("kindle:flow:")) return resolveKf8Image(src)
         return null
     }
 
@@ -977,14 +956,6 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
             ?.text?.text?.trim()
             ?.takeIf { it.isNotEmpty() }
 
-    private fun urlDecode(value: String): String =
-        runCatching { java.net.URLDecoder.decode(value.replace("+", "%2B"), "UTF-8") }.getOrDefault(value)
-
-    private fun isExternalHref(href: String): Boolean = EXTERNAL_SCHEME.containsMatchIn(href)
-
-    private fun isWebHref(href: String): Boolean =
-        href.startsWith("http://", true) || href.startsWith("https://", true) || href.startsWith("mailto:", true)
-
     // ---------------------------------------------------------------------------------------------
     // Binary header parsing
     // ---------------------------------------------------------------------------------------------
@@ -1005,16 +976,12 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
         val numHuffcdic: Int,
         val trailingFlags: Long,
         val indx: Long,
-        val titleOffset: Long,
-        val titleLength: Long,
     )
     private data class ExthFields(val boundary: Long?, val title: String?)
     private data class Kf8Fields(
-        val resourceStart: Long,
         val fdst: Long,
         val frag: Long,
         val skel: Long,
-        val guide: Long,
     )
 
     private fun parseHeader(buf: ByteArray): ParsedHeader {
@@ -1049,11 +1016,9 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
 
         val kf8 = if (version >= 8) {
             Kf8Fields(
-                resourceStart = resourceStart,
                 fdst = buf.u32(192),
                 frag = buf.u32(248),
                 skel = buf.u32(252),
-                guide = buf.u32(260),
             )
         } else {
             null
@@ -1069,8 +1034,6 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
                 numHuffcdic = numHuffcdic,
                 trailingFlags = trailingFlags,
                 indx = indx,
-                titleOffset = titleOffset,
-                titleLength = titleLength,
             ),
             exth = exth,
             kf8 = kf8,
@@ -1136,8 +1099,18 @@ class MobiParser private constructor(private val raf: RandomAccessFile) : Closea
             Regex("(?:xlink:)?href\\s*=\\s*[\"'](kindle:embed:[^\"']+)[\"']", RegexOption.IGNORE_CASE)
         private val FRAGMENT_ANCHOR_REGEX =
             Regex("\\s(id|name|aid)\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE)
-        private val EXTERNAL_SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
 
-        fun open(file: File): MobiParser = MobiParser(RandomAccessFile(file, "r"))
+        fun open(file: File): MobiParser {
+            val raf = RandomAccessFile(file, "r")
+            return try {
+                MobiParser(raf)
+            } catch (err: Throwable) {
+                try {
+                    raf.close()
+                } catch (_: Throwable) {
+                }
+                throw err
+            }
+        }
     }
 }

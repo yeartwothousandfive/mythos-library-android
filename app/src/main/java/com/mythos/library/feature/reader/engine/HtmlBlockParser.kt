@@ -226,7 +226,7 @@ class HtmlBlockParser(
     }
 
     private fun deriveCtx(parent: BlockCtx, tag: String, el: Element, decls: Map<String, String>): BlockCtx {
-        var c = parent.copy(listOrdered = parent.listOrdered)
+        var c = parent
         when (tag) {
             "h1", "h2", "h3", "h4", "h5", "h6" -> c = c.copy(role = TextRole.HEADING, headingLevel = tag[1] - '0')
             "blockquote" -> c = c.copy(role = TextRole.BLOCKQUOTE, indent = parent.indent + 1)

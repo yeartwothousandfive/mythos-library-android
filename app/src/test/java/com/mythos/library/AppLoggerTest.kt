@@ -87,4 +87,22 @@ https://r2.example.com/file.epub?X-Amz-Signature=deadbeef&X-Amz-Credential=key12
         assertTrue(entry.message.contains("Caused by: java.lang.IllegalArgumentException: root failure detail"))
         assertFalse(entry.message.contains("more lines)"))
     }
+
+    @Test
+    fun loadPersistedLinesPreservesEarlyStartupEntriesWithoutOverwriting() {
+        val buffer = AppLogBuffer(maxEntries = 5)
+        val t0 = Instant.parse("2026-12-20T00:00:00.000Z")
+        buffer.append(LogLevel.INFO, "App", "startup entry", timestamp = t0)
+        buffer.loadPersistedLines(
+            listOf(
+                "2026-12-19 23:59:58.000 [I] Sync: previous run 1",
+                "2026-12-19 23:59:59.000 [W] HTTP: previous run 2",
+            ),
+        )
+        val entries = buffer.entries.value
+        assertEquals(3, entries.size)
+        assertEquals("previous run 1", entries[0].message)
+        assertEquals("previous run 2", entries[1].message)
+        assertEquals("startup entry", entries[2].message)
+    }
 }

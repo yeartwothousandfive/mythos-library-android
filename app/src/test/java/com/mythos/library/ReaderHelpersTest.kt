@@ -35,4 +35,21 @@ class ReaderHelpersTest {
         assertEquals(12, ReaderHelpers.parseTxtStartParagraph("""{"paraIndex":12,"fraction":0.4}""", 50))
         assertEquals(24, ReaderHelpers.parseTxtStartParagraph("""{"fraction":0.5}""", 49))
     }
+
+    @Test
+    fun encodesAndRoundTripsPdfCbzAndTxtPositions() {
+        assertEquals(14, ReaderHelpers.parsePdfStartPage(ReaderHelpers.encodePdfPosition(14)))
+        assertEquals(9, ReaderHelpers.parseCbzStartIndex(ReaderHelpers.encodeCbzPosition(9, 0.45)))
+        assertEquals(18, ReaderHelpers.parseTxtStartParagraph(ReaderHelpers.encodeTxtPosition(18, 0.36), 50))
+    }
+
+    @Test
+    fun naturalOrderComparatorHandlesLeadingZerosAndLargeNumbers() {
+        val raw = listOf("p010.png", "p2.png", "p001.png", "p100000000000000000000.png", "p20.png")
+        val sorted = raw.sortedWith(ReaderHelpers.naturalOrderComparator)
+        assertEquals(
+            listOf("p001.png", "p2.png", "p010.png", "p20.png", "p100000000000000000000.png"),
+            sorted,
+        )
+    }
 }

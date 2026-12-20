@@ -21,8 +21,6 @@ data class ReaderChapterItem(
  */
 object ReaderTocBuilder {
 
-    private val WHITESPACE = Regex("\\s+")
-
     /**
      * Builds the ordered chapter list for [content]. Uses explicit EPUB/MOBI TOC entries when
      * available and falls back to spine sections when a book lacks a TOC.
@@ -36,7 +34,7 @@ object ReaderTocBuilder {
 
         if (validToc.isNotEmpty()) {
             return validToc.mapIndexed { idx, entry ->
-                val cleanLabel = entry.label.replace(WHITESPACE, " ").trim()
+                val cleanLabel = entry.label.replace(ParserUtils.WHITESPACE_REGEX, " ").trim()
                 ReaderChapterItem(
                     id = "toc:$idx:${entry.chapter}:${entry.anchor.orEmpty()}",
                     label = cleanLabel,
@@ -50,7 +48,7 @@ object ReaderTocBuilder {
 
         return content.chapters.map { chapter ->
             val fallbackTitle = if (chapter.isLoaded) {
-                chapter.title?.replace(WHITESPACE, " ")?.trim()?.takeIf { it.isNotEmpty() }
+                chapter.title?.replace(ParserUtils.WHITESPACE_REGEX, " ")?.trim()?.takeIf { it.isNotEmpty() }
             } else {
                 null
             }
@@ -145,8 +143,7 @@ object ReaderTocBuilder {
      */
     fun encodeTocJumpJson(item: ReaderChapterItem): String {
         val anchorPart = item.anchor?.let { raw ->
-            val escaped = raw.replace("\\", "\\\\").replace("\"", "\\\"")
-            ",\"anchor\":\"$escaped\""
+            ",\"anchor\":\"${ParserUtils.escapeJsonString(raw)}\""
         }.orEmpty()
         return "{\"cfi\":null,\"sectionIndex\":${item.chapterIndex},\"fraction\":null$anchorPart}"
     }

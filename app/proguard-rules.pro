@@ -27,8 +27,7 @@
 -keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
 -keep class com.mythos.library.core.network.MythosApiService { *; }
 
-# Native EPUB/MOBI/AZW3 reader parser (jsoup HTML/XML)
--keep class org.jsoup.** { *; }
+# Native EPUB/MOBI/AZW3 reader parser (jsoup optional compile-time annotations/regex engine)
 -dontwarn com.google.re2j.**
 -dontwarn org.jspecify.**
 

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -57,10 +56,11 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.mythos.library.core.annotations.AnnotationActionController
 import com.mythos.library.core.annotations.AnnotationHelpers
 import com.mythos.library.core.annotations.AnnotationRepository
-import com.mythos.library.core.annotations.AnnotationType
 import com.mythos.library.core.annotations.HighlightColor
+import com.mythos.library.core.common.shortMessage
 import com.mythos.library.core.database.AnnotationEntity
 import com.mythos.library.core.database.BookEntity
 import com.mythos.library.core.database.BookFileEntity
@@ -70,12 +70,12 @@ import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.sync.SyncManager
 import com.mythos.library.core.sync.SyncMappers
 import com.mythos.library.core.transfer.TransferManager
+import com.mythos.library.core.ui.components.formatStatusLabel
+import com.mythos.library.feature.annotations.AnnotationEditorHost
 import com.mythos.library.feature.annotations.AnnotationEditorMode
-import com.mythos.library.feature.annotations.AnnotationEditorSheet
 import com.mythos.library.feature.annotations.BookDetailNotebookSection
-import com.mythos.library.feature.annotations.DeleteAnnotationConfirmDialog
+import com.mythos.library.feature.annotations.toEditMode
 import com.mythos.library.feature.library.BookCoverArtwork
-import com.mythos.library.feature.library.formatStatusLabel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -96,16 +96,20 @@ class BookDetailViewModel @Inject constructor(
     private val logger: AppLogger,
 ) : ViewModel() {
 
-    private val _isSavingAnnotation = MutableStateFlow(false)
-    val isSavingAnnotation: StateFlow<Boolean> = _isSavingAnnotation.asStateFlow()
-
     private val _notice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = _notice.asStateFlow()
+
+    private val annotationActions = AnnotationActionController(
+        scope = viewModelScope,
+        repository = annotationRepository,
+        onNotice = { _notice.value = it },
+    )
+    val isSavingAnnotation: StateFlow<Boolean> = annotationActions.isSaving
 
     fun observeBook(bookId: Long): Flow<BookEntity?> = dao.observeBook(bookId)
     fun observeFiles(bookId: Long): Flow<List<BookFileEntity>> = dao.observeFilesForBook(bookId)
     fun observeAnnotations(bookId: Long): Flow<List<AnnotationEntity>> = dao.observeAnnotationsForBook(bookId)
-    fun observeDownloads(): Flow<List<DownloadEntity>> = dao.observeDownloads()
+    fun observeDownloadsForBook(bookId: Long): Flow<List<DownloadEntity>> = dao.observeDownloadsForBook(bookId)
 
     fun refreshAnnotations(bookId: Long) {
         viewModelScope.launch {
@@ -143,7 +147,7 @@ class BookDetailViewModel @Inject constructor(
     }
 
     fun logExternalOpenFailure(format: String, err: Throwable) {
-        logger.w("Book", "Failed to open .$format externally: ${err.localizedMessage ?: err.javaClass.simpleName}")
+        logger.w("Book", "Failed to open .$format externally: ${err.shortMessage()}")
     }
 
     fun downloadFile(book: BookEntity, file: BookFileEntity) {
@@ -165,136 +169,22 @@ class BookDetailViewModel @Inject constructor(
         note: String?,
         locationLabel: String?,
         onDone: () -> Unit,
-    ) {
-        viewModelScope.launch {
-            _isSavingAnnotation.value = true
-            annotationRepository.createHighlight(
-                bookId = bookId,
-                fileId = null,
-                format = null,
-                selectedText = selectedText,
-                color = color,
-                note = note,
-                positionJson = null,
-                locationLabel = locationLabel,
-            ).onSuccess {
-                _isSavingAnnotation.value = false
-                _notice.value = "Highlight saved"
-                onDone()
-            }.onFailure { err ->
-                _isSavingAnnotation.value = false
-                _notice.value = err.localizedMessage ?: "Could not save highlight"
-            }
-        }
-    }
+    ) = annotationActions.createManualHighlight(bookId, selectedText, color, note, locationLabel, onDone)
 
-    fun updateHighlight(
-        item: AnnotationEntity,
-        color: HighlightColor,
-        note: String,
-        onDone: () -> Unit,
-    ) {
-        viewModelScope.launch {
-            _isSavingAnnotation.value = true
-            annotationRepository.updateHighlight(item.bookId, item.id, color, note)
-                .onSuccess {
-                    _isSavingAnnotation.value = false
-                    _notice.value = "Highlight updated"
-                    onDone()
-                }
-                .onFailure { err ->
-                    _isSavingAnnotation.value = false
-                    _notice.value = err.localizedMessage ?: "Could not update highlight"
-                }
-        }
-    }
+    fun updateHighlight(item: AnnotationEntity, color: HighlightColor, note: String, onDone: () -> Unit) =
+        annotationActions.updateHighlight(item, color, note, onDone)
 
-    fun createNote(
-        bookId: Long,
-        title: String?,
-        body: String,
-        onDone: () -> Unit,
-    ) {
-        viewModelScope.launch {
-            _isSavingAnnotation.value = true
-            annotationRepository.createNote(
-                bookId = bookId,
-                fileId = null,
-                format = null,
-                title = title,
-                body = body,
-                positionJson = null,
-                locationLabel = null,
-            ).onSuccess {
-                _isSavingAnnotation.value = false
-                _notice.value = "Note saved"
-                onDone()
-            }.onFailure { err ->
-                _isSavingAnnotation.value = false
-                _notice.value = err.localizedMessage ?: "Could not save note"
-            }
-        }
-    }
+    fun createNote(bookId: Long, title: String?, body: String, onDone: () -> Unit) =
+        annotationActions.createNote(bookId, title, body, onDone)
 
-    fun updateNote(
-        item: AnnotationEntity,
-        title: String,
-        body: String,
-        onDone: () -> Unit,
-    ) {
-        viewModelScope.launch {
-            _isSavingAnnotation.value = true
-            annotationRepository.updateNote(item.bookId, item.id, title, body)
-                .onSuccess {
-                    _isSavingAnnotation.value = false
-                    _notice.value = "Note updated"
-                    onDone()
-                }
-                .onFailure { err ->
-                    _isSavingAnnotation.value = false
-                    _notice.value = err.localizedMessage ?: "Could not update note"
-                }
-        }
-    }
+    fun updateNote(item: AnnotationEntity, title: String, body: String, onDone: () -> Unit) =
+        annotationActions.updateNote(item, title, body, onDone)
 
-    fun updateBookmark(
-        item: AnnotationEntity,
-        label: String,
-        onDone: () -> Unit,
-    ) {
-        viewModelScope.launch {
-            _isSavingAnnotation.value = true
-            annotationRepository.updateBookmark(item.bookId, item.id, label)
-                .onSuccess {
-                    _isSavingAnnotation.value = false
-                    _notice.value = "Bookmark renamed"
-                    onDone()
-                }
-                .onFailure { err ->
-                    _isSavingAnnotation.value = false
-                    _notice.value = err.localizedMessage ?: "Could not rename bookmark"
-                }
-        }
-    }
+    fun updateBookmark(item: AnnotationEntity, label: String, onDone: () -> Unit) =
+        annotationActions.updateBookmark(item, label, onDone)
 
-    fun deleteAnnotation(item: AnnotationEntity) {
-        viewModelScope.launch {
-            val result = when (item.type) {
-                AnnotationType.HIGHLIGHT -> annotationRepository.deleteHighlight(item.bookId, item.id)
-                AnnotationType.NOTE -> annotationRepository.deleteNote(item.bookId, item.id)
-                else -> annotationRepository.deleteBookmark(item.bookId, item.id)
-            }
-            result.onSuccess {
-                _notice.value = when (item.type) {
-                    AnnotationType.HIGHLIGHT -> "Highlight deleted"
-                    AnnotationType.NOTE -> "Note deleted"
-                    else -> "Bookmark removed"
-                }
-            }.onFailure { err ->
-                _notice.value = err.localizedMessage ?: "Could not delete annotation"
-            }
-        }
-    }
+    fun deleteAnnotation(item: AnnotationEntity) =
+        annotationActions.deleteAnnotation(item)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -307,13 +197,18 @@ fun BookDetailScreen(
     viewModel: BookDetailViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
-    val book by viewModel.observeBook(bookId).collectAsStateWithLifecycle(initialValue = null)
-    val files by viewModel.observeFiles(bookId).collectAsStateWithLifecycle(initialValue = emptyList())
-    val annotations by viewModel.observeAnnotations(bookId).collectAsStateWithLifecycle(initialValue = emptyList())
-    val allDownloads by viewModel.observeDownloads().collectAsStateWithLifecycle(initialValue = emptyList())
+    val bookFlow = remember(bookId) { viewModel.observeBook(bookId) }
+    val filesFlow = remember(bookId) { viewModel.observeFiles(bookId) }
+    val annotationsFlow = remember(bookId) { viewModel.observeAnnotations(bookId) }
+    val downloadsFlow = remember(bookId) { viewModel.observeDownloadsForBook(bookId) }
+
+    val book by bookFlow.collectAsStateWithLifecycle(initialValue = null)
+    val files by filesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val annotations by annotationsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val bookDownloads by downloadsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val isSavingAnnotation by viewModel.isSavingAnnotation.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
-    val downloadsByFile = allDownloads.associateBy { it.fileId }
+    val downloadsByFile = remember(bookDownloads) { bookDownloads.associateBy { it.fileId } }
 
     var editorMode by remember { mutableStateOf<AnnotationEditorMode?>(null) }
     var pendingDelete by remember { mutableStateOf<AnnotationEntity?>(null) }
@@ -327,21 +222,6 @@ fun BookDetailScreen(
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             viewModel.consumeNotice()
         }
-    }
-
-    fun findDownloadedFileForAnnotation(ann: AnnotationEntity): BookFileEntity? {
-        val readyFiles = files.filter { f ->
-            val dl = downloadsByFile[f.id]
-            dl != null && dl.status == TransferManager.STATUS_COMPLETED && File(dl.localPath).exists()
-        }
-        if (readyFiles.isEmpty()) return null
-        ann.bookFileId?.let { targetFileId ->
-            readyFiles.firstOrNull { it.id == targetFileId }?.let { return it }
-        }
-        ann.format?.let { fmt ->
-            readyFiles.firstOrNull { it.format.equals(fmt, ignoreCase = true) }?.let { return it }
-        }
-        return readyFiles.first()
     }
 
     Scaffold(
@@ -475,12 +355,16 @@ fun BookDetailScreen(
 
             items(files, key = { it.id }) { file ->
                 val dl = downloadsByFile[file.id]
-                val localFile = dl?.takeIf { it.status == TransferManager.STATUS_COMPLETED }?.let { File(it.localPath) }
-                val isReadyOffline = localFile != null && localFile.exists()
+                val localFile = remember(dl?.status, dl?.localPath) {
+                    dl?.takeIf { it.status == TransferManager.STATUS_COMPLETED }
+                        ?.let { File(it.localPath) }
+                        ?.takeIf { it.exists() }
+                }
+                val isReadyOffline = localFile != null
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = MaterialTheme.shapes.medium,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 ) {
                     Column(
@@ -513,11 +397,7 @@ fun BookDetailScreen(
                         }
 
                         if (dl?.status == TransferManager.STATUS_DOWNLOADING || dl?.status == TransferManager.STATUS_QUEUED) {
-                            val progress = if (dl.totalBytes > 0L) {
-                                (dl.downloadedBytes.toFloat() / dl.totalBytes.toFloat()).coerceIn(0f, 1f)
-                            } else {
-                                0f
-                            }
+                            val progress = TransferManager.downloadProgressFraction(dl.downloadedBytes, dl.totalBytes)
                             LinearProgressIndicator(
                                 progress = { progress },
                                 modifier = Modifier.fillMaxWidth(),
@@ -628,9 +508,9 @@ fun BookDetailScreen(
                         )
                     },
                     onJumpToAnnotation = { ann ->
-                        val targetFile = findDownloadedFileForAnnotation(ann)
-                        if (targetFile != null) {
-                            onOpenReader(currentBook.id, targetFile.id, ann.positionJson)
+                        val targetDownload = TransferManager.findReadyDownloadForAnnotation(bookDownloads, ann)
+                        if (targetDownload != null) {
+                            onOpenReader(currentBook.id, targetDownload.fileId, ann.positionJson)
                         } else {
                             Toast.makeText(
                                 context,
@@ -640,11 +520,7 @@ fun BookDetailScreen(
                         }
                     },
                     onEditAnnotation = { ann ->
-                        editorMode = when (ann.type) {
-                            AnnotationType.HIGHLIGHT -> AnnotationEditorMode.EditHighlight(ann)
-                            AnnotationType.NOTE -> AnnotationEditorMode.EditNote(ann)
-                            else -> AnnotationEditorMode.EditBookmark(ann)
-                        }
+                        editorMode = ann.toEditMode()
                     },
                     onDeleteAnnotation = { ann ->
                         pendingDelete = ann
@@ -654,52 +530,35 @@ fun BookDetailScreen(
         }
     }
 
-    val activeEditor = editorMode
-    if (activeEditor != null) {
-        AnnotationEditorSheet(
-            mode = activeEditor,
-            isSaving = isSavingAnnotation,
-            onDismiss = { editorMode = null },
-            onSaveNewHighlight = { text, color, note, locLabel ->
-                val mode = activeEditor as? AnnotationEditorMode.CreateHighlight ?: return@AnnotationEditorSheet
-                viewModel.createManualHighlight(
-                    bookId = mode.bookId,
-                    selectedText = text,
-                    color = color,
-                    note = note,
-                    locationLabel = locLabel,
-                    onDone = { editorMode = null },
-                )
-            },
-            onUpdateHighlight = { item, color, note ->
-                viewModel.updateHighlight(item, color, note, onDone = { editorMode = null })
-            },
-            onSaveNewNote = { title, body ->
-                val mode = activeEditor as? AnnotationEditorMode.CreateNote ?: return@AnnotationEditorSheet
-                viewModel.createNote(mode.bookId, title, body, onDone = { editorMode = null })
-            },
-            onUpdateNote = { item, title, body ->
-                viewModel.updateNote(item, title, body, onDone = { editorMode = null })
-            },
-            onUpdateBookmark = { item, label ->
-                viewModel.updateBookmark(item, label, onDone = { editorMode = null })
-            },
-            onRequestDelete = { item ->
-                editorMode = null
-                pendingDelete = item
-            },
-        )
-    }
-
-    val toDelete = pendingDelete
-    if (toDelete != null) {
-        DeleteAnnotationConfirmDialog(
-            annotation = toDelete,
-            onConfirm = {
-                viewModel.deleteAnnotation(toDelete)
-                pendingDelete = null
-            },
-            onDismiss = { pendingDelete = null },
-        )
-    }
+    AnnotationEditorHost(
+        editorMode = editorMode,
+        pendingDelete = pendingDelete,
+        isSaving = isSavingAnnotation,
+        onDismissEditor = { editorMode = null },
+        onRequestDelete = { pendingDelete = it },
+        onConfirmDelete = viewModel::deleteAnnotation,
+        onDismissDelete = { pendingDelete = null },
+        onSaveNewHighlight = { mode, text, color, note, locLabel ->
+            viewModel.createManualHighlight(
+                bookId = mode.bookId,
+                selectedText = text,
+                color = color,
+                note = note,
+                locationLabel = locLabel,
+                onDone = { editorMode = null },
+            )
+        },
+        onUpdateHighlight = { item, color, note ->
+            viewModel.updateHighlight(item, color, note, onDone = { editorMode = null })
+        },
+        onSaveNewNote = { mode, title, body ->
+            viewModel.createNote(mode.bookId, title, body, onDone = { editorMode = null })
+        },
+        onUpdateNote = { item, title, body ->
+            viewModel.updateNote(item, title, body, onDone = { editorMode = null })
+        },
+        onUpdateBookmark = { item, label ->
+            viewModel.updateBookmark(item, label, onDone = { editorMode = null })
+        },
+    )
 }

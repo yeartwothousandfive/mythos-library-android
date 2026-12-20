@@ -34,11 +34,11 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run Android Lint, Debug Unit Tests & Build Debug APK
+      - name: Run Android Lint, Debug Unit Tests & Build arm64-v8a Debug APK
         env:
           APP_VERSION_NAME: "0.1.0-ci.${{ github.run_number }}"
           APP_VERSION_CODE: "${{ github.run_number }}"
-        run: ./gradlew lintDebug testDebugUnitTest assembleDebug --stacktrace
+        run: ./gradlew lintDebug testDebugUnitTest assembleDebug -PtargetAbis=arm64-v8a --stacktrace
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4

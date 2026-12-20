@@ -6,7 +6,6 @@ import org.jsoup.nodes.Element
 import org.jsoup.parser.Parser
 import java.io.Closeable
 import java.io.File
-import java.net.URLDecoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 
@@ -133,8 +132,7 @@ class EpubParser private constructor(private val zip: ZipFile) : Closeable {
             val path = resolvePath(chapterDir, link.attr("href"))
             css += cache.computeIfAbsent(path) { SimpleCss.parse(textEntry(path)) }
         }
-        for (style in doc.getElementsByTag("style")) css += SimpleCss.parse(style.data().ifEmpty { style.html() })
-        return css
+        return css + ParserUtils.collectInlineStyleCss(doc)
     }
 
     // ---------------------------------------------------------------- TOC
@@ -200,18 +198,18 @@ class EpubParser private constructor(private val zip: ZipFile) : Closeable {
     private fun splitTarget(baseDir: String, href: String, spineIndexByPath: Map<String, Int>): Pair<Int, String?>? {
         if (isExternal(href)) return null
         val path = resolvePath(baseDir, href.substringBefore('#'))
-        val fragment = href.substringAfter('#', "").ifEmpty { null }?.let(::decode)
+        val fragment = href.substringAfter('#', "").ifEmpty { null }?.let(ParserUtils::urlDecode)
         val idx = spineIndexByPath[path] ?: spineIndexByPath.entries.firstOrNull { it.key.equals(path, ignoreCase = true) }?.value ?: return null
         return idx to fragment
     }
 
     private fun resolveHref(chapterDir: String, chapterPath: String, href: String, spineIndexByPath: Map<String, Int>): String? {
         if (isExternal(href)) {
-            return href.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) || it.startsWith("mailto:", true) }
+            return href.takeIf(ParserUtils::isWebHref)
         }
         val target = if (href.startsWith("#")) {
             val idx = spineIndexByPath[chapterPath] ?: return null
-            idx to decode(href.substring(1)).ifEmpty { null }
+            idx to ParserUtils.urlDecode(href.substring(1)).ifEmpty { null }
         } else {
             splitTarget(chapterDir, href, spineIndexByPath) ?: return null
         }
@@ -220,18 +218,15 @@ class EpubParser private constructor(private val zip: ZipFile) : Closeable {
 
     companion object {
         private const val MAX_ENTRY_BYTES = 64L * 1024 * 1024
-        private val EXTERNAL_SCHEME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
         private val XML_ENCODING_REGEX = Regex("encoding=[\"']([A-Za-z0-9._-]+)[\"']")
 
         fun open(file: File): EpubParser = EpubParser(ZipFile(file))
 
-        fun isExternal(href: String): Boolean = EXTERNAL_SCHEME_REGEX.containsMatchIn(href)
-
-        private fun decode(s: String): String = runCatching { URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") }.getOrDefault(s)
+        fun isExternal(href: String): Boolean = ParserUtils.isExternalHref(href)
 
         /** Resolves [href] relative to [baseDir] inside the zip ("a/b" + "../c.png" -> "a/c.png"). */
         fun resolvePath(baseDir: String, href: String): String {
-            val clean = decode(href.substringBefore('#').substringBefore('?'))
+            val clean = ParserUtils.urlDecode(href.substringBefore('#').substringBefore('?'))
             if (clean.startsWith("/")) return normalize(clean.trimStart('/'))
             return normalize(if (baseDir.isEmpty()) clean else "$baseDir/$clean")
         }

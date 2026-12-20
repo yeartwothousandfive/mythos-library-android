@@ -1,7 +1,6 @@
 package com.mythos.library.feature.reader
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.pdf.PdfRenderer
@@ -58,6 +57,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mythos.library.core.annotations.AnnotationHelpers
+import com.mythos.library.core.common.decodeDownsampledBitmap
+import com.mythos.library.core.common.shortMessage
 import com.mythos.library.core.database.AnnotationEntity
 import com.mythos.library.core.logging.LogLevel
 import com.mythos.library.feature.reader.engine.HighlightAnchorEngine
@@ -67,8 +69,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
@@ -77,7 +77,7 @@ import java.util.zip.ZipFile
 
 object ReaderHelpers {
     private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif")
-    private val NUMBER_TOKEN_REGEX = Regex("(\\d+|\\D+)")
+    internal val PARAGRAPH_SPLIT_REGEX = Regex("\n{2,}")
 
     fun isComicImageEntry(name: String): Boolean {
         if (name.endsWith("/") || name.startsWith("__MACOSX/") || name.contains("/._")) return false
@@ -86,40 +86,69 @@ object ReaderHelpers {
     }
 
     /**
-     * Natural numeric comparator so comic pages sort as 1, 2, 10 rather than 1, 10, 2.
+     * Zero-allocation natural numeric comparator so comic pages sort as 1, 2, 10 rather than 1, 10, 2.
      */
     val naturalOrderComparator: Comparator<String> = Comparator { a, b ->
-        val aParts = NUMBER_TOKEN_REGEX.findAll(a.lowercase()).map { it.value }.toList()
-        val bParts = NUMBER_TOKEN_REGEX.findAll(b.lowercase()).map { it.value }.toList()
-        val limit = minOf(aParts.size, bParts.size)
-        for (i in 0 until limit) {
-            val pa = aParts[i]
-            val pb = bParts[i]
-            val na = pa.toLongOrNull()
-            val nb = pb.toLongOrNull()
-            val cmp = if (na != null && nb != null) na.compareTo(nb) else pa.compareTo(pb)
-            if (cmp != 0) return@Comparator cmp
+        var ia = 0
+        var ib = 0
+        val lenA = a.length
+        val lenB = b.length
+        while (ia < lenA && ib < lenB) {
+            val ca = a[ia]
+            val cb = b[ib]
+            if (ca.isDigit() && cb.isDigit()) {
+                var endA = ia
+                while (endA < lenA && a[endA].isDigit()) endA++
+                var endB = ib
+                while (endB < lenB && b[endB].isDigit()) endB++
+                // Skip leading zeros for numeric magnitude comparison
+                var nzA = ia
+                while (nzA < endA && a[nzA] == '0') nzA++
+                var nzB = ib
+                while (nzB < endB && b[nzB] == '0') nzB++
+                val sigA = endA - nzA
+                val sigB = endB - nzB
+                if (sigA != sigB) return@Comparator sigA.compareTo(sigB)
+                for (k in 0 until sigA) {
+                    val cmp = a[nzA + k].compareTo(b[nzB + k])
+                    if (cmp != 0) return@Comparator cmp
+                }
+                ia = endA
+                ib = endB
+            } else {
+                val cmp = ca.lowercaseChar().compareTo(cb.lowercaseChar())
+                if (cmp != 0) return@Comparator cmp
+                ia++
+                ib++
+            }
         }
-        aParts.size.compareTo(bParts.size)
+        (lenA - ia).compareTo(lenB - ib)
     }
 
+    fun encodePdfPosition(pageNumber: Int, zoom: Double = 1.0): String =
+        """{"page":$pageNumber,"zoom":$zoom}"""
+
+    fun encodeCbzPosition(index: Int, fraction: Double): String =
+        """{"index":$index,"fraction":$fraction}"""
+
+    fun encodeTxtPosition(paraIndex: Int, fraction: Double): String =
+        """{"paraIndex":$paraIndex,"fraction":$fraction}"""
+
     fun parsePdfStartPage(posJson: String?): Int {
-        if (posJson.isNullOrBlank()) return 1
-        val obj = runCatching { Json.decodeFromString<JsonObject>(posJson) }.getOrNull() ?: return 1
+        val obj = AnnotationHelpers.parsePositionObject(posJson) ?: return 1
         return ((obj["page"] as? JsonPrimitive)?.intOrNull ?: 1).coerceAtLeast(1)
     }
 
     fun parseCbzStartIndex(posJson: String?): Int {
-        if (posJson.isNullOrBlank()) return 0
-        val obj = runCatching { Json.decodeFromString<JsonObject>(posJson) }.getOrNull() ?: return 0
+        val obj = AnnotationHelpers.parsePositionObject(posJson) ?: return 0
         return ((obj["index"] as? JsonPrimitive)?.intOrNull
             ?: (obj["sectionIndex"] as? JsonPrimitive)?.intOrNull
             ?: 0).coerceAtLeast(0)
     }
 
     fun parseTxtStartParagraph(posJson: String?, totalParagraphs: Int): Int {
-        if (posJson.isNullOrBlank() || totalParagraphs <= 0) return 0
-        val obj = runCatching { Json.decodeFromString<JsonObject>(posJson) }.getOrNull() ?: return 0
+        if (totalParagraphs <= 0) return 0
+        val obj = AnnotationHelpers.parsePositionObject(posJson) ?: return 0
         val direct = (obj["paraIndex"] as? JsonPrimitive)?.intOrNull
         if (direct != null) return direct.coerceIn(0, totalParagraphs - 1)
         val fraction = (obj["fraction"] as? JsonPrimitive)?.doubleOrNull
@@ -127,6 +156,13 @@ object ReaderHelpers {
         return 0
     }
 }
+
+private const val READER_BITMAP_CACHE_KB = 24 * 1024
+
+private fun createBitmapLruCache(maxKb: Int = READER_BITMAP_CACHE_KB): LruCache<Int, Bitmap> =
+    object : LruCache<Int, Bitmap>(maxKb) {
+        override fun sizeOf(key: Int, value: Bitmap): Int = (value.allocationByteCount / 1024).coerceAtLeast(1)
+    }
 
 @Composable
 fun PdfBookReaderView(
@@ -142,24 +178,36 @@ fun PdfBookReaderView(
     modifier: Modifier = Modifier,
 ) {
     val renderMutex = remember { Mutex() }
-    val bitmapCache = remember(localFile.absolutePath) { LruCache<Int, Bitmap>(5) }
+    val bitmapCache = remember(localFile.absolutePath) { createBitmapLruCache() }
     var renderer by remember(localFile.absolutePath) { mutableStateOf<PdfRenderer?>(null) }
     var descriptor by remember(localFile.absolutePath) { mutableStateOf<ParcelFileDescriptor?>(null) }
     var pageCount by remember(localFile.absolutePath) { mutableIntStateOf(0) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var errorMsg by remember(localFile.absolutePath) { mutableStateOf<String?>(null) }
 
-    DisposableEffect(localFile.absolutePath) {
-        runCatching {
-            val pfd = ParcelFileDescriptor.open(localFile, ParcelFileDescriptor.MODE_READ_ONLY)
-            val pdf = PdfRenderer(pfd)
+    LaunchedEffect(localFile.absolutePath) {
+        val opened = withContext(Dispatchers.IO) {
+            runCatching {
+                val pfd = ParcelFileDescriptor.open(localFile, ParcelFileDescriptor.MODE_READ_ONLY)
+                try {
+                    pfd to PdfRenderer(pfd)
+                } catch (err: Throwable) {
+                    runCatching { pfd.close() }
+                    throw err
+                }
+            }
+        }
+        opened.onSuccess { (pfd, pdf) ->
             descriptor = pfd
             renderer = pdf
             pageCount = pdf.pageCount
             onLog(LogLevel.INFO, "Opened PDF (${pdf.pageCount} pages)", null)
         }.onFailure { err ->
-            onLog(LogLevel.ERROR, "Could not open PDF (${localFile.name}): ${err.localizedMessage ?: err.javaClass.simpleName}", err)
-            errorMsg = "Could not open PDF: ${err.localizedMessage}"
+            onLog(LogLevel.ERROR, "Could not open PDF (${localFile.name}): ${err.shortMessage()}", err)
+            errorMsg = "Could not open PDF: ${err.shortMessage()}"
         }
+    }
+
+    DisposableEffect(localFile.absolutePath) {
         onDispose {
             bitmapCache.evictAll()
             runCatching { renderer?.close() }
@@ -181,7 +229,9 @@ fun PdfBookReaderView(
         return
     }
 
-    val initialPageIndex = (ReaderHelpers.parsePdfStartPage(initialPositionJson) - 1).coerceIn(0, pageCount - 1)
+    val initialPageIndex = remember(initialPositionJson, pageCount) {
+        (ReaderHelpers.parsePdfStartPage(initialPositionJson) - 1).coerceIn(0, pageCount - 1)
+    }
     val pagerState = rememberPagerState(initialPage = initialPageIndex, pageCount = { pageCount })
 
     LaunchedEffect(jumpPositionJson) {
@@ -197,7 +247,7 @@ fun PdfBookReaderView(
             val pageNum = idx + 1
             val pct = if (pageCount > 1) (idx.toDouble() / (pageCount - 1)) * 100.0 else 100.0
             onPageMeta(pageCount, idx)
-            onRelocate("""{"page":$pageNum,"zoom":1.0}""", pct, "Page $pageNum / $pageCount")
+            onRelocate(ReaderHelpers.encodePdfPosition(pageNum), pct, "Page $pageNum / $pageCount")
         }
     }
 
@@ -252,7 +302,7 @@ fun PdfBookReaderView(
                                 bmp
                             }
                         }.onFailure { err ->
-                            onLog(LogLevel.WARN, "PDF page render failed (page=${pageIndex + 1}): ${err.localizedMessage ?: err.javaClass.simpleName}", err)
+                            onLog(LogLevel.WARN, "PDF page render failed (page=${pageIndex + 1}): ${err.shortMessage()}", err)
                         }.getOrNull()
                     }
                 }
@@ -283,8 +333,9 @@ fun PdfBookReaderView(
         ) {
             val rendered = bitmap
             if (rendered != null) {
+                val imageBitmap = remember(rendered) { rendered.asImageBitmap() }
                 Image(
-                    bitmap = rendered.asImageBitmap(),
+                    bitmap = imageBitmap,
                     contentDescription = "Page ${pageIndex + 1}",
                     contentScale = ContentScale.Fit,
                     colorFilter = colorFilter,
@@ -318,18 +369,29 @@ fun CbzBookReaderView(
     onLog: (LogLevel, String, Throwable?) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
+    val bitmapCache = remember(localFile.absolutePath) { createBitmapLruCache() }
     var zipFile by remember(localFile.absolutePath) { mutableStateOf<ZipFile?>(null) }
     var entryNames by remember(localFile.absolutePath) { mutableStateOf<List<String>>(emptyList()) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var errorMsg by remember(localFile.absolutePath) { mutableStateOf<String?>(null) }
 
-    DisposableEffect(localFile.absolutePath) {
-        runCatching {
-            val zf = ZipFile(localFile)
-            val entries = zf.entries().asSequence()
-                .map { it.name }
-                .filter(ReaderHelpers::isComicImageEntry)
-                .sortedWith(ReaderHelpers.naturalOrderComparator)
-                .toList()
+    LaunchedEffect(localFile.absolutePath) {
+        val opened = withContext(Dispatchers.IO) {
+            runCatching {
+                val zf = ZipFile(localFile)
+                try {
+                    val entries = zf.entries().asSequence()
+                        .map { it.name }
+                        .filter(ReaderHelpers::isComicImageEntry)
+                        .sortedWith(ReaderHelpers.naturalOrderComparator)
+                        .toList()
+                    zf to entries
+                } catch (err: Throwable) {
+                    runCatching { zf.close() }
+                    throw err
+                }
+            }
+        }
+        opened.onSuccess { (zf, entries) ->
             zipFile = zf
             entryNames = entries
             if (entries.isEmpty()) {
@@ -339,10 +401,14 @@ fun CbzBookReaderView(
                 onLog(LogLevel.INFO, "Opened CBZ archive (${entries.size} pages)", null)
             }
         }.onFailure { err ->
-            onLog(LogLevel.ERROR, "Could not open CBZ archive (${localFile.name}): ${err.localizedMessage ?: err.javaClass.simpleName}", err)
-            errorMsg = "Could not open CBZ archive: ${err.localizedMessage}"
+            onLog(LogLevel.ERROR, "Could not open CBZ archive (${localFile.name}): ${err.shortMessage()}", err)
+            errorMsg = "Could not open CBZ archive: ${err.shortMessage()}"
         }
+    }
+
+    DisposableEffect(localFile.absolutePath) {
         onDispose {
+            bitmapCache.evictAll()
             runCatching { zipFile?.close() }
         }
     }
@@ -360,7 +426,9 @@ fun CbzBookReaderView(
         return
     }
 
-    val initialIdx = ReaderHelpers.parseCbzStartIndex(initialPositionJson).coerceIn(0, entryNames.lastIndex)
+    val initialIdx = remember(initialPositionJson, entryNames.size) {
+        ReaderHelpers.parseCbzStartIndex(initialPositionJson).coerceIn(0, entryNames.lastIndex)
+    }
     val pagerState = rememberPagerState(initialPage = initialIdx, pageCount = { entryNames.size })
 
     LaunchedEffect(jumpPositionJson) {
@@ -376,7 +444,7 @@ fun CbzBookReaderView(
             val fraction = if (entryNames.size > 1) idx.toDouble() / (entryNames.size - 1) else 1.0
             onPageMeta(entryNames.size, idx)
             onRelocate(
-                """{"index":$idx,"fraction":$fraction}""",
+                ReaderHelpers.encodeCbzPosition(idx, fraction),
                 fraction * 100.0,
                 "Page ${idx + 1} / ${entryNames.size}",
             )
@@ -390,23 +458,22 @@ fun CbzBookReaderView(
             .fillMaxSize()
             .background(Color(theme.bgArgb)),
     ) { pageIndex ->
-        var pageBitmap by remember(pageIndex, entryNames[pageIndex]) { mutableStateOf<Bitmap?>(null) }
+        var pageBitmap by remember(pageIndex, entryNames[pageIndex]) {
+            mutableStateOf(bitmapCache.get(pageIndex))
+        }
 
         LaunchedEffect(pageIndex, zipFile) {
+            if (pageBitmap != null) return@LaunchedEffect
             val zf = zipFile ?: return@LaunchedEffect
             pageBitmap = withContext(Dispatchers.IO) {
-                runCatching {
+                bitmapCache.get(pageIndex) ?: runCatching {
                     val entry = zf.getEntry(entryNames[pageIndex]) ?: return@runCatching null
                     val bytes = zf.getInputStream(entry).use { it.readBytes() }
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                    var sample = 1
-                    while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) {
-                        sample *= 2
+                    decodeDownsampledBitmap(bytes, maxDimension = 2048)?.also { bmp ->
+                        bitmapCache.put(pageIndex, bmp)
                     }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
                 }.onFailure { err ->
-                    onLog(LogLevel.WARN, "CBZ page decode failed (page=${pageIndex + 1}): ${err.localizedMessage ?: err.javaClass.simpleName}", err)
+                    onLog(LogLevel.WARN, "CBZ page decode failed (page=${pageIndex + 1}): ${err.shortMessage()}", err)
                 }.getOrNull()
             }
         }
@@ -419,8 +486,9 @@ fun CbzBookReaderView(
         ) {
             val bmp = pageBitmap
             if (bmp != null) {
+                val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
                 Image(
-                    bitmap = bmp.asImageBitmap(),
+                    bitmap = imageBitmap,
                     contentDescription = "Page ${pageIndex + 1}",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize(),
@@ -461,11 +529,11 @@ fun TxtBookReaderView(
         paragraphs = withContext(Dispatchers.IO) {
             val raw = runCatching { localFile.readText(Charsets.UTF_8) }
                 .onFailure { err ->
-                    onLog(LogLevel.ERROR, "Failed to read TXT file (${localFile.name}): ${err.localizedMessage ?: err.javaClass.simpleName}", err)
+                    onLog(LogLevel.ERROR, "Failed to read TXT file (${localFile.name}): ${err.shortMessage()}", err)
                 }
                 .getOrDefault("")
             val parsed = raw.replace("\r\n", "\n")
-                .split(Regex("\n{2,}"))
+                .split(ReaderHelpers.PARAGRAPH_SPLIT_REGEX)
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .ifEmpty { listOf(raw.ifBlank { "(Empty text file)" }) }
@@ -483,7 +551,9 @@ fun TxtBookReaderView(
         return
     }
 
-    val startIdx = ReaderHelpers.parseTxtStartParagraph(initialPositionJson, paragraphs.size)
+    val startIdx = remember(initialPositionJson, paragraphs.size) {
+        ReaderHelpers.parseTxtStartParagraph(initialPositionJson, paragraphs.size)
+    }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = startIdx)
     val currentOnHighlightSelection by rememberUpdatedState(onHighlightSelection)
     val currentOnHighlightClick by rememberUpdatedState(onHighlightClick)
@@ -511,7 +581,7 @@ fun TxtBookReaderView(
                 )
             } else {
                 val frac = if (paragraphs.size > 1) paraIdx.toDouble() / (paragraphs.size - 1) else 1.0
-                """{"paraIndex":$paraIdx,"fraction":$frac}"""
+                ReaderHelpers.encodeTxtPosition(paraIdx, frac)
             }
             currentOnHighlightSelection(
                 ReaderHighlightSelection(
@@ -539,7 +609,7 @@ fun TxtBookReaderView(
             val fraction = if (paragraphs.size > 1) paraIdx.toDouble() / (paragraphs.size - 1) else 1.0
             onPageMeta(paragraphs.size, paraIdx)
             onRelocate(
-                """{"paraIndex":$paraIdx,"fraction":$fraction}""",
+                ReaderHelpers.encodeTxtPosition(paraIdx, fraction),
                 fraction * 100.0,
                 "Para ${paraIdx + 1} / ${paragraphs.size}",
             )

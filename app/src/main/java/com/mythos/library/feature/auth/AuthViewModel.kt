@@ -1,9 +1,10 @@
 package com.mythos.library.feature.auth
 
-import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mythos.library.BuildConfig
+import com.mythos.library.core.common.deviceDisplayName
+import com.mythos.library.core.common.shortMessage
 import com.mythos.library.core.crypto.SecureAuthStore
 import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.logging.LogRedactor
@@ -108,7 +109,7 @@ class AuthViewModel @Inject constructor(
                     }
                 }
             }.onFailure { err ->
-                logger.e("Auth", "Server health check failed: ${err.localizedMessage ?: err.javaClass.simpleName}", err)
+                logger.e("Auth", "Server health check failed: ${err.shortMessage()}", err)
                 _uiState.update {
                     it.copy(
                         isBusy = false,
@@ -146,10 +147,7 @@ class AuthViewModel @Inject constructor(
 
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            val deviceLabel = listOfNotNull(Build.MANUFACTURER, Build.MODEL)
-                .joinToString(" ")
-                .trim()
-                .ifBlank { "Android Device" }
+            val deviceLabel = deviceDisplayName()
 
             runCatching {
                 api.login(
@@ -188,7 +186,7 @@ class AuthViewModel @Inject constructor(
                     _uiState.update { it.copy(isBusy = false, pin = "", errorMessage = message) }
                 }
             }.onFailure { err ->
-                logger.e("Auth", "PIN sign-in connection failed: ${err.localizedMessage ?: err.javaClass.simpleName}", err)
+                logger.e("Auth", "PIN sign-in connection failed: ${err.shortMessage()}", err)
                 _uiState.update {
                     it.copy(
                         isBusy = false,

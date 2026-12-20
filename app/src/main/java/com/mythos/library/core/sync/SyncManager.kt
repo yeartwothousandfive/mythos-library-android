@@ -11,6 +11,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.mythos.library.core.common.shortMessage
 import com.mythos.library.core.crypto.SecureAuthStore
 import com.mythos.library.core.database.MythosDao
 import com.mythos.library.core.database.MythosDatabase
@@ -120,11 +121,7 @@ class SyncManager @Inject constructor(
             val bookEntities = payload.books.map(SyncMappers::toBookEntity)
             val fileEntities = payload.books.flatMap(SyncMappers::toBookFileEntities)
             val progressEntities = payload.books.flatMap(SyncMappers::toProgressEntities)
-            val annotations = buildList {
-                payload.annotations.bookmarks.forEach { add(SyncMappers.toAnnotationEntity(it, "bookmark")) }
-                payload.annotations.highlights.forEach { add(SyncMappers.toAnnotationEntity(it, "highlight")) }
-                payload.annotations.notes.forEach { add(SyncMappers.toAnnotationEntity(it, "note")) }
-            }
+            val annotations = SyncMappers.toAnnotationEntities(payload.annotations)
 
             db.withTransaction {
                 if (payload.existingBookIds.isEmpty()) {
@@ -136,10 +133,11 @@ class SyncManager @Inject constructor(
                 if (bookEntities.isNotEmpty()) dao.upsertBooks(bookEntities)
                 if (fileEntities.isNotEmpty()) dao.upsertBookFiles(fileEntities)
                 if (progressEntities.isNotEmpty()) {
+                    val existingByKey = dao.getAllProgress()
+                        .associate { (it.bookId to it.format) to it.updatedAt }
                     val freshProgress = progressEntities.filter { incoming ->
-                        val existing = dao.getProgressForBookFormat(incoming.bookId, incoming.format)
                         SyncMappers.shouldOverwriteProgress(
-                            existingUpdatedAt = existing?.updatedAt,
+                            existingUpdatedAt = existingByKey[incoming.bookId to incoming.format],
                             incomingUpdatedAt = incoming.updatedAt,
                         )
                     }
@@ -185,7 +183,7 @@ class SyncManager @Inject constructor(
             _syncState.value = _syncState.value.copy(isSyncing = false)
             throw ce
         } catch (err: Throwable) {
-            logger.e("Sync", "Sync failed: ${err.localizedMessage ?: err.javaClass.simpleName}", err)
+            logger.e("Sync", "Sync failed: ${err.shortMessage()}", err)
             _syncState.value = _syncState.value.copy(
                 isSyncing = false,
                 lastError = err.localizedMessage ?: "Sync failed",
@@ -277,7 +275,7 @@ class SyncManager @Inject constructor(
                 throw ce
             } catch (err: Throwable) {
                 failureThrowable = err
-                failureReason = err.localizedMessage ?: err.javaClass.simpleName
+                failureReason = err.shortMessage()
                 false
             }
 

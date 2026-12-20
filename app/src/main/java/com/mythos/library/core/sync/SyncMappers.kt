@@ -1,5 +1,6 @@
 package com.mythos.library.core.sync
 
+import com.mythos.library.core.annotations.AnnotationType
 import com.mythos.library.core.database.AnnotationEntity
 import com.mythos.library.core.database.BookEntity
 import com.mythos.library.core.database.BookFileEntity
@@ -10,23 +11,20 @@ import com.mythos.library.core.database.SmartShelfEntity
 import com.mythos.library.core.network.AnnotationItemDto
 import com.mythos.library.core.network.BookDetailDto
 import com.mythos.library.core.network.CollectionDto
+import com.mythos.library.core.network.FlexibleBooleanSerializer
 import com.mythos.library.core.network.SeriesDto
 import com.mythos.library.core.network.SmartShelfDto
+import com.mythos.library.core.network.SyncAnnotationsDto
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
+import java.util.Locale
 
 object SyncMappers {
 
-    fun parseFlexibleBoolean(element: JsonElement?): Boolean {
-        val primitive = element as? JsonPrimitive ?: return false
-        primitive.booleanOrNull?.let { return it }
-        primitive.intOrNull?.let { return it != 0 }
-        return primitive.contentOrNull?.lowercase() in setOf("1", "true", "yes")
-    }
+    fun parseFlexibleBoolean(element: JsonElement?): Boolean =
+        FlexibleBooleanSerializer.parse(element)
 
     fun extractNames(elements: List<JsonElement>): List<String> = elements.mapNotNull { el ->
         when (el) {
@@ -111,6 +109,13 @@ object SyncMappers {
             updatedAt = dto.updatedAt,
         )
 
+    fun toAnnotationEntities(dto: SyncAnnotationsDto): List<AnnotationEntity> =
+        buildList(dto.bookmarks.size + dto.highlights.size + dto.notes.size) {
+            dto.bookmarks.forEach { add(toAnnotationEntity(it, AnnotationType.BOOKMARK)) }
+            dto.highlights.forEach { add(toAnnotationEntity(it, AnnotationType.HIGHLIGHT)) }
+            dto.notes.forEach { add(toAnnotationEntity(it, AnnotationType.NOTE)) }
+        }
+
     fun toCollectionEntity(dto: CollectionDto) = CollectionEntity(
         id = dto.id,
         name = dto.name,
@@ -165,9 +170,9 @@ object SyncMappers {
     fun formatBytes(bytes: Long): String {
         if (bytes < 1024L) return "$bytes B"
         val kb = bytes / 1024.0
-        if (kb < 1024.0) return String.format("%.1f KB", kb)
+        if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
         val mb = kb / 1024.0
-        if (mb < 1024.0) return String.format("%.1f MB", mb)
-        return String.format("%.2f GB", mb / 1024.0)
+        if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
+        return String.format(Locale.US, "%.2f GB", mb / 1024.0)
     }
 }

@@ -213,25 +213,10 @@ class MythosApiInterceptor(
                     isCoverFetch -> LogLevel.DEBUG
                     else -> LogLevel.INFO
                 }
-                val contentLength = response.body?.contentLength() ?: -1L
-                val sizePart = if (contentLength >= 0L) ", ${contentLength}B" else ""
-                val errorSnippet = if (response.code >= 400) {
-                    runCatching {
-                        response.peekBody(512L).string()
-                            .replace(Regex("\\s+"), " ")
-                            .trim()
-                            .take(300)
-                    }.getOrNull()
-                        ?.takeIf { it.isNotEmpty() }
-                        ?.let { " body=${LogRedactor.redact(it)}" }
-                        .orEmpty()
-                } else {
-                    ""
-                }
                 logCallback?.invoke(
                     responseLevel,
                     "HTTP",
-                    "$displayTarget -> HTTP ${response.code} (${elapsedMs}ms$sizePart)$errorSnippet",
+                    formatHttpResponseLog(displayTarget, response, elapsedMs, includeErrorBody = response.code >= 400),
                 )
                 return response
             }
@@ -264,6 +249,31 @@ class MythosApiInterceptor(
         private const val RETRY_BACKOFF_MS = 2_000L
         private const val CANCEL_POLL_INTERVAL_MS = 50L
         private val RETRYABLE_CODES = setOf(502, 503, 504)
+        private val WHITESPACE_REGEX = Regex("\\s+")
+
+        internal fun formatHttpResponseLog(
+            target: String,
+            response: Response,
+            elapsedMs: Long,
+            includeErrorBody: Boolean,
+        ): String {
+            val contentLength = response.body?.contentLength() ?: -1L
+            val sizePart = if (contentLength >= 0L) ", ${contentLength}B" else ""
+            val errorSnippet = if (includeErrorBody) {
+                runCatching {
+                    response.peekBody(512L).string()
+                        .replace(WHITESPACE_REGEX, " ")
+                        .trim()
+                        .take(300)
+                }.getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { " body=${LogRedactor.redact(it)}" }
+                    .orEmpty()
+            } else {
+                ""
+            }
+            return "$target -> HTTP ${response.code} (${elapsedMs}ms$sizePart)$errorSnippet"
+        }
     }
 }
 
@@ -271,9 +281,9 @@ class MythosApiInterceptor(
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
 
-    private fun buildUserAgent(): String {
+    private val userAgent: String by lazy {
         val model = Build.MODEL?.replace(Regex("[^A-Za-z0-9._ -]"), "") ?: "Android"
-        return "MythosAndroid/${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.SDK_INT}; $model)"
+        "MythosAndroid/${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.SDK_INT}; $model)"
     }
 
     @Provides
@@ -301,7 +311,7 @@ object NetworkModule {
             MythosApiInterceptor(
                 serverUrlProvider = { authStore.snapshotServerUrl() },
                 bearerTokenProvider = { authStore.snapshotBearerToken() },
-                userAgent = buildUserAgent(),
+                userAgent = userAgent,
                 statusTracker = statusTracker,
                 logCallback = { level, tag, message -> appLogger.log(level, tag, message) },
             ),
@@ -324,7 +334,7 @@ object NetworkModule {
         .addInterceptor { chain ->
             val request = chain.request().newBuilder()
                 .removeHeader("Authorization")
-                .header("User-Agent", buildUserAgent())
+                .header("User-Agent", userAgent)
                 .build()
             val target = "${request.method} ${request.url.host}${request.url.encodedPath}"
             val startedAtMs = System.currentTimeMillis()
@@ -332,22 +342,11 @@ object NetworkModule {
                 val response = chain.proceed(request)
                 val elapsedMs = System.currentTimeMillis() - startedAtMs
                 val level = if (response.isSuccessful) LogLevel.INFO else LogLevel.ERROR
-                val contentLength = response.body?.contentLength() ?: -1L
-                val sizePart = if (contentLength >= 0L) ", ${contentLength}B" else ""
-                val errorSnippet = if (!response.isSuccessful) {
-                    runCatching {
-                        response.peekBody(512L).string()
-                            .replace(Regex("\\s+"), " ")
-                            .trim()
-                            .take(300)
-                    }.getOrNull()
-                        ?.takeIf { it.isNotEmpty() }
-                        ?.let { " body=${LogRedactor.redact(it)}" }
-                        .orEmpty()
-                } else {
-                    ""
-                }
-                appLogger.log(level, "Storage", "$target -> HTTP ${response.code} (${elapsedMs}ms$sizePart)$errorSnippet")
+                appLogger.log(
+                    level,
+                    "Storage",
+                    MythosApiInterceptor.formatHttpResponseLog(target, response, elapsedMs, includeErrorBody = !response.isSuccessful),
+                )
                 response
             } catch (ioe: IOException) {
                 if (!chain.call().isCanceled()) {

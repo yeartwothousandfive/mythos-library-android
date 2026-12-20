@@ -7,6 +7,7 @@ import com.mythos.library.core.annotations.AnnotationHelpers
 import com.mythos.library.core.annotations.AnnotationRepository
 import com.mythos.library.core.annotations.AnnotationType
 import com.mythos.library.core.annotations.HighlightColor
+import com.mythos.library.core.common.shortMessage
 import com.mythos.library.core.crypto.SecureAuthStore
 import com.mythos.library.core.database.AnnotationEntity
 import com.mythos.library.core.database.BookEntity
@@ -48,15 +49,13 @@ import javax.inject.Inject
 
 enum class ReaderTheme(
     val label: String,
-    val bgHex: String,
-    val fgHex: String,
     val bgArgb: Long,
     val fgArgb: Long,
 ) {
-    LIGHT("Paper", "#F9F4EC", "#141E25", 0xFFF9F4EC, 0xFF141E25),
-    SEPIA("Parchment", "#E5D5B8", "#141E25", 0xFFE5D5B8, 0xFF141E25),
-    DARK("Void Night", "#141E25", "#E5D5B8", 0xFF141E25, 0xFFE5D5B8),
-    AMOLED("AMOLED", "#000000", "#E5D5B8", 0xFF000000, 0xFFE5D5B8),
+    LIGHT("Paper", 0xFFF9F4EC, 0xFF141E25),
+    SEPIA("Parchment", 0xFFE5D5B8, 0xFF141E25),
+    DARK("Void Night", 0xFF141E25, 0xFFE5D5B8),
+    AMOLED("AMOLED", 0xFF000000, 0xFFE5D5B8),
 }
 
 data class ReaderUiState(
@@ -509,9 +508,9 @@ class ReaderViewModel @Inject constructor(
         val safeIdx = targetIndex.coerceIn(0, (totalCount - 1).coerceAtLeast(0))
         val fraction = if (totalCount > 1) safeIdx.toDouble() / (totalCount - 1) else 1.0
         val posJson = when (format) {
-            "pdf" -> """{"page":${safeIdx + 1},"zoom":1.0}"""
-            "cbz" -> """{"index":$safeIdx,"fraction":$fraction}"""
-            "txt" -> """{"paraIndex":$safeIdx,"fraction":$fraction}"""
+            "pdf" -> ReaderHelpers.encodePdfPosition(safeIdx + 1)
+            "cbz" -> ReaderHelpers.encodeCbzPosition(safeIdx, fraction)
+            "txt" -> ReaderHelpers.encodeTxtPosition(safeIdx, fraction)
             else -> return
         }
         _uiState.update { it.copy(jumpPositionJson = posJson) }
@@ -548,6 +547,36 @@ class ReaderViewModel @Inject constructor(
     // Bookmarks, Highlights & Notes CRUD
     // -------------------------------------------------------------------------
 
+    private fun <T> runAnnotationMutation(
+        trackSaving: Boolean = true,
+        fallbackError: String,
+        onSuccessNotice: (T) -> String,
+        onDone: () -> Unit = {},
+        block: suspend () -> Result<T>,
+    ) {
+        viewModelScope.launch {
+            if (trackSaving) _uiState.update { it.copy(isSavingAnnotation = true) }
+            block()
+                .onSuccess { value ->
+                    _uiState.update {
+                        it.copy(
+                            isSavingAnnotation = if (trackSaving) false else it.isSavingAnnotation,
+                            statusNotice = onSuccessNotice(value),
+                        )
+                    }
+                    onDone()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSavingAnnotation = if (trackSaving) false else it.isSavingAnnotation,
+                            statusNotice = err.localizedMessage ?: fallbackError,
+                        )
+                    }
+                }
+        }
+    }
+
     fun addBookmarkHere(customLabel: String = "") {
         val state = _uiState.value
         val book = state.book ?: return
@@ -560,8 +589,10 @@ class ReaderViewModel @Inject constructor(
         val locLabel = state.currentLabel.ifBlank { "${state.currentPercent.toInt()}%" }
         val finalLabel = customLabel.trim().ifEmpty { locLabel }
 
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSavingAnnotation = true) }
+        runAnnotationMutation(
+            fallbackError = "Could not save bookmark",
+            onSuccessNotice = { saved -> "Bookmarked: ${saved.label ?: finalLabel}" },
+        ) {
             annotationRepository.createBookmark(
                 bookId = book.id,
                 fileId = file.id,
@@ -569,54 +600,27 @@ class ReaderViewModel @Inject constructor(
                 label = finalLabel,
                 positionJson = posJson,
                 locationLabel = locLabel,
-            ).onSuccess { saved ->
-                _uiState.update {
-                    it.copy(
-                        isSavingAnnotation = false,
-                        statusNotice = "Bookmarked: ${saved.label ?: finalLabel}",
-                    )
-                }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isSavingAnnotation = false,
-                        statusNotice = err.localizedMessage ?: "Could not save bookmark",
-                    )
-                }
-            }
+            )
         }
     }
 
     fun updateBookmark(bookmark: AnnotationEntity, label: String, onDone: () -> Unit = {}) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSavingAnnotation = true) }
+        runAnnotationMutation(
+            fallbackError = "Could not rename bookmark",
+            onSuccessNotice = { "Bookmark renamed" },
+            onDone = onDone,
+        ) {
             annotationRepository.updateBookmark(bookmark.bookId, bookmark.id, label)
-                .onSuccess {
-                    _uiState.update { it.copy(isSavingAnnotation = false, statusNotice = "Bookmark renamed") }
-                    onDone()
-                }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            isSavingAnnotation = false,
-                            statusNotice = err.localizedMessage ?: "Could not rename bookmark",
-                        )
-                    }
-                }
         }
     }
 
     fun deleteBookmark(bookmark: AnnotationEntity) {
-        viewModelScope.launch {
+        runAnnotationMutation(
+            trackSaving = false,
+            fallbackError = "Could not delete bookmark",
+            onSuccessNotice = { "Bookmark removed" },
+        ) {
             annotationRepository.deleteBookmark(bookmark.bookId, bookmark.id)
-                .onSuccess {
-                    _uiState.update { it.copy(statusNotice = "Bookmark removed") }
-                }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(statusNotice = err.localizedMessage ?: "Could not delete bookmark")
-                    }
-                }
         }
     }
 
@@ -635,8 +639,11 @@ class ReaderViewModel @Inject constructor(
         val effectiveLoc = locationLabel?.takeIf { it.isNotBlank() }
             ?: state.currentLabel.takeIf { it.isNotBlank() }
 
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSavingAnnotation = true) }
+        runAnnotationMutation(
+            fallbackError = "Could not save highlight",
+            onSuccessNotice = { "Highlight saved" },
+            onDone = onDone,
+        ) {
             annotationRepository.createHighlight(
                 bookId = book.id,
                 fileId = file?.id,
@@ -646,17 +653,7 @@ class ReaderViewModel @Inject constructor(
                 note = note,
                 positionJson = effectivePos,
                 locationLabel = effectiveLoc,
-            ).onSuccess {
-                _uiState.update { it.copy(isSavingAnnotation = false, statusNotice = "Highlight saved") }
-                onDone()
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isSavingAnnotation = false,
-                        statusNotice = err.localizedMessage ?: "Could not save highlight",
-                    )
-                }
-            }
+            )
         }
     }
 
@@ -666,35 +663,22 @@ class ReaderViewModel @Inject constructor(
         note: String,
         onDone: () -> Unit = {},
     ) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSavingAnnotation = true) }
+        runAnnotationMutation(
+            fallbackError = "Could not update highlight",
+            onSuccessNotice = { "Highlight updated" },
+            onDone = onDone,
+        ) {
             annotationRepository.updateHighlight(highlight.bookId, highlight.id, color, note)
-                .onSuccess {
-                    _uiState.update { it.copy(isSavingAnnotation = false, statusNotice = "Highlight updated") }
-                    onDone()
-                }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            isSavingAnnotation = false,
-                            statusNotice = err.localizedMessage ?: "Could not update highlight",
-                        )
-                    }
-                }
         }
     }
 
     fun deleteHighlight(highlight: AnnotationEntity) {
-        viewModelScope.launch {
+        runAnnotationMutation(
+            trackSaving = false,
+            fallbackError = "Could not delete highlight",
+            onSuccessNotice = { "Highlight deleted" },
+        ) {
             annotationRepository.deleteHighlight(highlight.bookId, highlight.id)
-                .onSuccess {
-                    _uiState.update { it.copy(statusNotice = "Highlight deleted") }
-                }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(statusNotice = err.localizedMessage ?: "Could not delete highlight")
-                    }
-                }
         }
     }
 
@@ -704,8 +688,11 @@ class ReaderViewModel @Inject constructor(
         val file = state.file
         val locLabel = state.currentLabel.takeIf { it.isNotBlank() }
 
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSavingAnnotation = true) }
+        runAnnotationMutation(
+            fallbackError = "Could not save note",
+            onSuccessNotice = { "Note saved" },
+            onDone = onDone,
+        ) {
             annotationRepository.createNote(
                 bookId = book.id,
                 fileId = file?.id,
@@ -714,17 +701,7 @@ class ReaderViewModel @Inject constructor(
                 body = body,
                 positionJson = state.currentPositionJson,
                 locationLabel = locLabel,
-            ).onSuccess {
-                _uiState.update { it.copy(isSavingAnnotation = false, statusNotice = "Note saved") }
-                onDone()
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isSavingAnnotation = false,
-                        statusNotice = err.localizedMessage ?: "Could not save note",
-                    )
-                }
-            }
+            )
         }
     }
 
@@ -734,35 +711,22 @@ class ReaderViewModel @Inject constructor(
         body: String,
         onDone: () -> Unit = {},
     ) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSavingAnnotation = true) }
+        runAnnotationMutation(
+            fallbackError = "Could not update note",
+            onSuccessNotice = { "Note updated" },
+            onDone = onDone,
+        ) {
             annotationRepository.updateNote(note.bookId, note.id, title, body)
-                .onSuccess {
-                    _uiState.update { it.copy(isSavingAnnotation = false, statusNotice = "Note updated") }
-                    onDone()
-                }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            isSavingAnnotation = false,
-                            statusNotice = err.localizedMessage ?: "Could not update note",
-                        )
-                    }
-                }
         }
     }
 
     fun deleteNote(note: AnnotationEntity) {
-        viewModelScope.launch {
+        runAnnotationMutation(
+            trackSaving = false,
+            fallbackError = "Could not delete note",
+            onSuccessNotice = { "Note deleted" },
+        ) {
             annotationRepository.deleteNote(note.bookId, note.id)
-                .onSuccess {
-                    _uiState.update { it.copy(statusNotice = "Note deleted") }
-                }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(statusNotice = err.localizedMessage ?: "Could not delete note")
-                    }
-                }
         }
     }
 
@@ -839,7 +803,7 @@ class ReaderViewModel @Inject constructor(
         } catch (err: Throwable) {
             logger.w(
                 "Reader",
-                "Progress save offline/failed for bookId=${snapshot.bookId}; queued in outbox (${err.localizedMessage ?: err.javaClass.simpleName})",
+                "Progress save offline/failed for bookId=${snapshot.bookId}; queued in outbox (${err.shortMessage()})",
             )
             syncManager.enqueueProgressSave(snapshot.bookId, request)
             return false

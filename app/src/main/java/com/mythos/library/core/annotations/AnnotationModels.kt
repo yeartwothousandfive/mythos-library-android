@@ -60,6 +60,7 @@ enum class NotebookTypeFilter(val key: String, val label: String) {
  */
 object AnnotationHelpers {
     private val WHITESPACE_REGEX = Regex("\\s+")
+    private val LINE_BREAK_REGEX = Regex("\\R")
     private val EXPORT_UTC_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
         .withZone(ZoneOffset.UTC)
 
@@ -200,7 +201,7 @@ object AnnotationHelpers {
             lines += ""
             for (hl in highlights) {
                 val quote = hl.selectedText.orEmpty()
-                for (qLine in quote.split(Regex("\\R"))) {
+                for (qLine in quote.split(LINE_BREAK_REGEX)) {
                     lines += "> $qLine"
                 }
                 lines += ""

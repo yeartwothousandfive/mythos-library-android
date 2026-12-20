@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -66,26 +67,37 @@ fun MythosBrandLockup(
 ) {
     val brandColors = MythosThemeDefaults.brandColors
     val colorScheme = MaterialTheme.colorScheme
+    val headlineLarge = MaterialTheme.typography.headlineLarge
+    val labelMedium = MaterialTheme.typography.labelMedium
     val isDarkSurface = colorScheme.background.luminance() < 0.5f
 
-    val wordmarkStyle = if (brandColors.isDynamicColorActive) {
-        MaterialTheme.typography.headlineLarge.copy(
-            fontFamily = FontFamily.Serif,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 5.sp,
-            color = colorScheme.primary,
-        )
-    } else {
-        val gradientColors = if (isDarkSurface) {
-            listOf(Color(0xFFE8BE86), brandColors.goldenEmber)
+    val wordmarkStyle = remember(brandColors, colorScheme.primary, isDarkSurface, headlineLarge) {
+        if (brandColors.isDynamicColorActive) {
+            headlineLarge.copy(
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 5.sp,
+                color = colorScheme.primary,
+            )
         } else {
-            listOf(colorScheme.primary, brandColors.ancientCopper)
+            val gradientColors = if (isDarkSurface) {
+                listOf(Color(0xFFE8BE86), brandColors.goldenEmber)
+            } else {
+                listOf(colorScheme.primary, brandColors.ancientCopper)
+            }
+            headlineLarge.copy(
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 5.sp,
+                brush = Brush.verticalGradient(gradientColors),
+            )
         }
-        MaterialTheme.typography.headlineLarge.copy(
-            fontFamily = FontFamily.Serif,
+    }
+    val submarkStyle = remember(labelMedium) {
+        labelMedium.copy(
+            fontFamily = FontFamily.SansSerif,
             fontWeight = FontWeight.Medium,
             letterSpacing = 5.sp,
-            brush = Brush.verticalGradient(gradientColors),
         )
     }
 
@@ -118,11 +130,7 @@ fun MythosBrandLockup(
             )
             Text(
                 text = "LIBRARY",
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 5.sp,
-                ),
+                style = submarkStyle,
                 color = accentColor.copy(alpha = 0.9f),
             )
             Box(

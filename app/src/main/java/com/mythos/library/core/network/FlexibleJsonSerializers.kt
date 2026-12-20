@@ -29,8 +29,17 @@ import kotlinx.serialization.json.intOrNull
  */
 
 object FlexibleBooleanSerializer : KSerializer<Boolean> {
+    private val TRUTHY_STRINGS = setOf("1", "true", "yes")
+
     override val descriptor: SerialDescriptor =
         PrimitiveSerialDescriptor("FlexibleBoolean", PrimitiveKind.BOOLEAN)
+
+    fun parse(element: JsonElement?): Boolean {
+        val primitive = element as? JsonPrimitive ?: return false
+        primitive.booleanOrNull?.let { return it }
+        primitive.intOrNull?.let { return it != 0 }
+        return primitive.contentOrNull?.trim()?.lowercase() in TRUTHY_STRINGS
+    }
 
     override fun serialize(encoder: Encoder, value: Boolean) {
         encoder.encodeBoolean(value)
@@ -38,11 +47,7 @@ object FlexibleBooleanSerializer : KSerializer<Boolean> {
 
     override fun deserialize(decoder: Decoder): Boolean {
         if (decoder !is JsonDecoder) return decoder.decodeBoolean()
-        val element = decoder.decodeJsonElement()
-        val primitive = element as? JsonPrimitive ?: return false
-        primitive.booleanOrNull?.let { return it }
-        primitive.intOrNull?.let { return it != 0 }
-        return primitive.contentOrNull?.trim()?.lowercase() in setOf("1", "true", "yes")
+        return parse(decoder.decodeJsonElement())
     }
 }
 
@@ -161,46 +166,35 @@ object FlexibleJsonElementListSerializer :
     }
 }
 
-object PhpSyncAnnotationsSerializer :
-    JsonTransformingSerializer<SyncAnnotationsDto>(SyncAnnotationsDto.serializer()) {
+open class PhpObjectSerializer<T : Any>(
+    serializer: KSerializer<T>,
+) : JsonTransformingSerializer<T>(serializer) {
     override fun transformDeserialize(element: JsonElement): JsonElement =
         if (element is JsonObject) element else JsonObject(emptyMap())
 }
 
-object PhpStorageSummarySerializer :
-    JsonTransformingSerializer<StorageSummaryDto>(StorageSummaryDto.serializer()) {
-    override fun transformDeserialize(element: JsonElement): JsonElement =
-        if (element is JsonObject) element else JsonObject(emptyMap())
-}
-
-object PhpNullableReadingProgressSerializer : KSerializer<ReadingProgressDto?> {
-    private val delegate: KSerializer<ReadingProgressDto?> = ReadingProgressDto.serializer().nullable
+open class PhpNullableObjectSerializer<T : Any>(
+    private val itemSerializer: KSerializer<T>,
+) : KSerializer<T?> {
+    private val delegate: KSerializer<T?> = itemSerializer.nullable
     override val descriptor: SerialDescriptor = delegate.descriptor
 
-    override fun serialize(encoder: Encoder, value: ReadingProgressDto?) {
+    override fun serialize(encoder: Encoder, value: T?) {
         delegate.serialize(encoder, value)
     }
 
-    override fun deserialize(decoder: Decoder): ReadingProgressDto? {
+    override fun deserialize(decoder: Decoder): T? {
         if (decoder !is JsonDecoder) return delegate.deserialize(decoder)
         val element = decoder.decodeJsonElement()
         if (element !is JsonObject || element.isEmpty()) return null
-        return decoder.json.decodeFromJsonElement(ReadingProgressDto.serializer(), element)
+        return decoder.json.decodeFromJsonElement(itemSerializer, element)
     }
 }
 
-object PhpNullableAnnotationItemSerializer : KSerializer<AnnotationItemDto?> {
-    private val delegate: KSerializer<AnnotationItemDto?> = AnnotationItemDto.serializer().nullable
-    override val descriptor: SerialDescriptor = delegate.descriptor
+object PhpSyncAnnotationsSerializer : PhpObjectSerializer<SyncAnnotationsDto>(SyncAnnotationsDto.serializer())
 
-    override fun serialize(encoder: Encoder, value: AnnotationItemDto?) {
-        delegate.serialize(encoder, value)
-    }
+object PhpStorageSummarySerializer : PhpObjectSerializer<StorageSummaryDto>(StorageSummaryDto.serializer())
 
-    override fun deserialize(decoder: Decoder): AnnotationItemDto? {
-        if (decoder !is JsonDecoder) return delegate.deserialize(decoder)
-        val element = decoder.decodeJsonElement()
-        if (element !is JsonObject || element.isEmpty()) return null
-        return decoder.json.decodeFromJsonElement(AnnotationItemDto.serializer(), element)
-    }
-}
+object PhpNullableReadingProgressSerializer : PhpNullableObjectSerializer<ReadingProgressDto>(ReadingProgressDto.serializer())
+
+object PhpNullableAnnotationItemSerializer : PhpNullableObjectSerializer<AnnotationItemDto>(AnnotationItemDto.serializer())

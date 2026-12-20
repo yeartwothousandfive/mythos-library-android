@@ -11,6 +11,12 @@ plugins {
 
 val appVersionName = providers.environmentVariable("APP_VERSION_NAME").orElse("0.1.0-dev").get()
 val appVersionCode = providers.environmentVariable("APP_VERSION_CODE").orElse("1").get().toIntOrNull() ?: 1
+val targetAbis = providers.gradleProperty("targetAbis")
+    .orElse("arm64-v8a,armeabi-v7a")
+    .get()
+    .split(',')
+    .map { it.trim() }
+    .filter { it.isNotEmpty() }
 
 val releaseStoreFilePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
 val releaseStorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
@@ -35,6 +41,19 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
+        }
+    }
+
+    androidResources {
+        localeFilters += listOf("en")
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include(*targetAbis.toTypedArray())
+            isUniversalApk = false
         }
     }
 
@@ -87,8 +106,19 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "/META-INF/LICENSE*",
+                "/META-INF/NOTICE*",
+                "/META-INF/DEPENDENCIES",
+                "/DebugProbesKt.bin",
+                "/kotlin-tooling-metadata.json",
+                "/org/apache/commons/codec/language/bm/**",
+            )
         }
     }
 
@@ -113,7 +143,6 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.navigation.compose)
-    implementation(libs.androidx.biometric)
     implementation(libs.jsoup)
     implementation(libs.commons.compress)
     implementation(libs.sherpa.onnx) {
@@ -128,7 +157,6 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material3.windowsize)
     implementation(libs.androidx.compose.material.icons.extended)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
@@ -146,7 +174,6 @@ dependencies {
     implementation(libs.retrofit.core)
     implementation(libs.retrofit.kotlinx.serialization)
     implementation(libs.okhttp.core)
-    implementation(libs.okhttp.logging)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
 

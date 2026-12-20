@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ClipEntry
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mythos.library.core.annotations.HighlightColor
+import com.mythos.library.core.ui.components.toComposeColor
 import com.mythos.library.core.ui.theme.MythosPalette
 import com.mythos.library.feature.reader.engine.HighlightSpan
 
@@ -73,8 +75,6 @@ data class ReaderHighlightSelection(
     val color: HighlightColor,
     val openNoteEditor: Boolean,
 )
-
-fun HighlightColor.toComposeColor(): Color = Color(swatchArgb)
 
 fun HighlightColor.inlineHighlightBackground(theme: ReaderTheme): Color {
     val alpha = when (theme) {
@@ -174,7 +174,6 @@ fun Modifier.readerTapGesture(
 data class ActiveSelectionMenu(
     val rect: Rect,
     val onCopyRequested: (() -> Unit)?,
-    val onSelectAllRequested: (() -> Unit)?,
 )
 
 class ReaderSelectionToolbar : TextToolbar {
@@ -194,7 +193,6 @@ class ReaderSelectionToolbar : TextToolbar {
         activeMenu = ActiveSelectionMenu(
             rect = rect,
             onCopyRequested = onCopyRequested,
-            onSelectAllRequested = onSelectAllRequested,
         )
     }
 
@@ -389,54 +387,50 @@ fun BoxScope.SelectionHighlightBar(
                         .background(MaterialTheme.colorScheme.outlineVariant),
                 )
 
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable(role = Role.Button) {
-                            host.triggerHighlight(HighlightColor.AMBER, openNoteEditor = true)
-                        }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.EditNote,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "Note",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
+                SelectionBarActionPill(
+                    icon = Icons.Rounded.EditNote,
+                    label = "Note",
+                    iconSizeDp = 18,
+                    onClick = { host.triggerHighlight(HighlightColor.AMBER, openNoteEditor = true) },
+                )
 
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable(role = Role.Button) {
-                            host.triggerCopy()
-                        }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "Copy",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
+                SelectionBarActionPill(
+                    icon = Icons.Rounded.ContentCopy,
+                    label = "Copy",
+                    iconSizeDp = 16,
+                    onClick = { host.triggerCopy() },
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun SelectionBarActionPill(
+    icon: ImageVector,
+    label: String,
+    iconSizeDp: Int,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            modifier = Modifier.size(iconSizeDp.dp),
+            tint = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }

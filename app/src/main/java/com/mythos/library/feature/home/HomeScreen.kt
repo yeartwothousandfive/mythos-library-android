@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -22,11 +21,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mythos.library.core.database.BookEntity
+import com.mythos.library.core.ui.components.EmptyStateCard
 import com.mythos.library.feature.library.BookGridCard
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -43,6 +44,8 @@ fun HomeScreen(
     onBookClick: (Long) -> Unit,
     onOpenLogs: () -> Unit = {},
 ) {
+    val recentlyAdded = remember(allBooks) { allBooks.take(12) }
+
     PullToRefreshBox(
         isRefreshing = isSyncing,
         onRefresh = onRefresh,
@@ -120,21 +123,13 @@ fun HomeScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                if (allBooks.isEmpty()) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = "Your library is empty or still syncing. Pull down to refresh, or upload a book from the Downloads tab or Share sheet.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp),
-                        )
-                    }
+                if (recentlyAdded.isEmpty()) {
+                    EmptyStateCard(
+                        "Your library is empty or still syncing. Pull down to refresh, or upload a book from the Downloads tab or Share sheet.",
+                    )
                 } else {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(allBooks.take(12), key = { it.id }) { book ->
+                        items(recentlyAdded, key = { it.id }) { book ->
                             BookGridCard(
                                 book = book,
                                 serverUrl = serverUrl,
@@ -154,7 +149,7 @@ fun HomeScreen(
 private fun StatTile(label: String, value: String, modifier: Modifier = Modifier) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {

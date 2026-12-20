@@ -43,7 +43,7 @@ class SimpleCss private constructor(
 
         private val KEPT_PROPERTIES = setOf(
             "font-weight", "font-style", "text-decoration", "text-decoration-line", "vertical-align",
-            "text-align", "display", "font-family", "visibility",
+            "text-align", "display", "font-family", "visibility", "white-space",
         )
         private val COMMENT = Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL)
         private val SIMPLE_SELECTOR = Regex("^([a-zA-Z][a-zA-Z0-9]*)?((?:\\.[-_a-zA-Z0-9]+)+)?$")

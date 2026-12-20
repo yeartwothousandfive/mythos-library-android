@@ -21,9 +21,6 @@ interface MythosDao {
     @Query("SELECT * FROM book_files WHERE bookId = :bookId ORDER BY isPrimary DESC, id ASC")
     fun observeFilesForBook(bookId: Long): Flow<List<BookFileEntity>>
 
-    @Query("SELECT * FROM reading_progress WHERE bookId = :bookId ORDER BY updatedAt DESC")
-    fun observeProgressForBook(bookId: Long): Flow<List<ReadingProgressEntity>>
-
     @Query("SELECT * FROM annotations WHERE bookId = :bookId ORDER BY COALESCE(updatedAt, createdAt) DESC, id DESC")
     fun observeAnnotationsForBook(bookId: Long): Flow<List<AnnotationEntity>>
 
@@ -57,8 +54,8 @@ interface MythosDao {
     @Query("SELECT * FROM reading_progress WHERE bookId = :bookId AND format = :format LIMIT 1")
     suspend fun getProgressForBookFormat(bookId: Long, format: String): ReadingProgressEntity?
 
-    @Query("DELETE FROM books WHERE id = :bookId")
-    suspend fun deleteBookById(bookId: Long)
+    @Query("SELECT * FROM reading_progress")
+    suspend fun getAllProgress(): List<ReadingProgressEntity>
 
     @Query("SELECT * FROM collections ORDER BY name ASC")
     fun observeCollections(): Flow<List<CollectionEntity>>
@@ -71,6 +68,9 @@ interface MythosDao {
 
     @Query("SELECT * FROM downloads ORDER BY updatedAtEpochMs DESC")
     fun observeDownloads(): Flow<List<DownloadEntity>>
+
+    @Query("SELECT * FROM downloads WHERE bookId = :bookId ORDER BY updatedAtEpochMs DESC")
+    fun observeDownloadsForBook(bookId: Long): Flow<List<DownloadEntity>>
 
     @Query("SELECT COUNT(*) FROM sync_outbox")
     fun observePendingMutationCount(): Flow<Int>

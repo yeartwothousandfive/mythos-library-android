@@ -83,13 +83,16 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
 import com.mythos.library.core.database.BookEntity
+import com.mythos.library.core.ui.components.LabeledToolbarButton
+import com.mythos.library.core.ui.components.RoundedSquareIconButton
+import com.mythos.library.core.ui.components.resolveCoverUrl
 import com.mythos.library.core.ui.theme.MythosPalette
 import com.mythos.library.feature.library.BookCoverArtwork
-import com.mythos.library.feature.library.resolveCoverUrl
 import com.mythos.library.feature.reader.ReaderTheme
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -177,7 +180,39 @@ fun AudiobookListenOverlay(
         }
     }
 
-    val coverUrl = if (book != null && book.hasCover) resolveCoverUrl(serverUrl, book.coverUrl) else null
+    val coverUrl = remember(book?.hasCover, book?.coverUrl, serverUrl) {
+        if (book != null && book.hasCover) resolveCoverUrl(serverUrl, book.coverUrl) else null
+    }
+    val fallbackBackdropBrush = remember {
+        Brush.verticalGradient(colors = listOf(MythosPalette.VoidNight, MythosPalette.MysticTeal))
+    }
+    val headerScrimBrush = remember(pageBg) {
+        Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to Color.Black.copy(alpha = 0.56f),
+                0.58f to Color.Black.copy(alpha = 0.44f),
+                0.86f to pageBg.copy(alpha = 0.88f),
+                1.0f to pageBg,
+            ),
+        )
+    }
+    val baseBodyLarge = MaterialTheme.typography.bodyLarge
+    val clampedFontSp = fontSizeSp.coerceIn(15, 22)
+    val activePassageStyle = remember(baseBodyLarge, clampedFontSp) {
+        baseBodyLarge.copy(
+            fontFamily = FontFamily.Serif,
+            fontSize = clampedFontSp.sp,
+            lineHeight = (clampedFontSp * 1.55f).sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+    val inactivePassageStyle = remember(baseBodyLarge, clampedFontSp) {
+        baseBodyLarge.copy(
+            fontFamily = FontFamily.Serif,
+            fontSize = clampedFontSp.sp,
+            lineHeight = (clampedFontSp * 1.55f).sp,
+        )
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -208,11 +243,7 @@ fun AudiobookListenOverlay(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colors = listOf(MythosPalette.VoidNight, MythosPalette.MysticTeal),
-                                        ),
-                                    ),
+                                    .background(fallbackBackdropBrush),
                             )
                         },
                     )
@@ -220,14 +251,7 @@ fun AudiobookListenOverlay(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        MythosPalette.VoidNight,
-                                        MythosPalette.MysticTeal,
-                                    ),
-                                ),
-                            ),
+                            .background(fallbackBackdropBrush),
                     )
                 }
 
@@ -235,16 +259,7 @@ fun AudiobookListenOverlay(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Black.copy(alpha = 0.56f),
-                                    0.58f to Color.Black.copy(alpha = 0.44f),
-                                    0.86f to pageBg.copy(alpha = 0.88f),
-                                    1.0f to pageBg,
-                                ),
-                            ),
-                        ),
+                        .background(headerScrimBrush),
                 )
 
                 Column(
@@ -259,21 +274,14 @@ fun AudiobookListenOverlay(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Surface(
+                        RoundedSquareIconButton(
+                            icon = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Minimize audiobook player",
                             onClick = onCollapse,
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color.Black.copy(alpha = 0.34f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "Minimize audiobook player",
-                                    tint = Color.White,
-                                )
-                            }
-                        }
+                            containerColor = Color.Black.copy(alpha = 0.34f),
+                            contentColor = Color.White,
+                            borderColor = Color.White.copy(alpha = 0.18f),
+                        )
 
                         Column(
                             modifier = Modifier
@@ -302,21 +310,14 @@ fun AudiobookListenOverlay(
                             }
                         }
 
-                        Surface(
+                        RoundedSquareIconButton(
+                            icon = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                            contentDescription = "Bookmark current passage",
                             onClick = onBookmarkClick,
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color.Black.copy(alpha = 0.34f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                    contentDescription = "Bookmark current passage",
-                                    tint = if (isBookmarked) MythosPalette.GoldenEmber else Color.White,
-                                )
-                            }
-                        }
+                            containerColor = Color.Black.copy(alpha = 0.34f),
+                            contentColor = if (isBookmarked) MythosPalette.GoldenEmber else Color.White,
+                            borderColor = Color.White.copy(alpha = 0.18f),
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -378,9 +379,6 @@ fun AudiobookListenOverlay(
                             key = { _, p -> "${p.chapterIndex}:${p.index}" },
                         ) { index, passage ->
                             val isCurrent = index == state.currentPassageIndex
-                            val displayFontSize = (fontSizeSp.coerceIn(15, 22)).sp
-                            val lineHeight = (fontSizeSp.coerceIn(15, 22) * 1.55f).sp
-
                             if (isCurrent) {
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
@@ -403,12 +401,7 @@ fun AudiobookListenOverlay(
                                         )
                                         Text(
                                             text = passage.text,
-                                            style = MaterialTheme.typography.bodyLarge.copy(
-                                                fontFamily = FontFamily.Serif,
-                                                fontSize = displayFontSize,
-                                                lineHeight = lineHeight,
-                                                fontWeight = FontWeight.Medium,
-                                            ),
+                                            style = activePassageStyle,
                                             color = inkColor,
                                             modifier = Modifier
                                                 .weight(1f)
@@ -419,11 +412,7 @@ fun AudiobookListenOverlay(
                             } else {
                                 Text(
                                     text = passage.text,
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontFamily = FontFamily.Serif,
-                                        fontSize = displayFontSize,
-                                        lineHeight = lineHeight,
-                                    ),
+                                    style = inactivePassageStyle,
                                     color = inkColor.copy(alpha = if (index < state.currentPassageIndex) 0.56f else 0.78f),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -535,44 +524,32 @@ fun AudiobookListenOverlay(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Main transport buttons row: |<   -15   [Play/Pause]   +15   >|
+                    // Main transport buttons row: |<   -10s   [Play/Pause]   +10s   >|
+                    val canPrev = hasChapters && state.chapterIndex > 0
+                    val canNext = hasChapters && state.chapterIndex < state.totalChapters - 1
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Surface(
+                        CircularTransportButton(
+                            icon = Icons.Rounded.SkipPrevious,
+                            contentDescription = "Previous chapter",
+                            enabled = canPrev,
+                            containerColor = controlButtonBg,
+                            tint = inkColor.copy(alpha = if (canPrev) 0.9f else 0.35f),
+                            size = 46.dp,
                             onClick = onPrevChapter,
-                            enabled = hasChapters && state.chapterIndex > 0,
-                            shape = CircleShape,
-                            color = controlButtonBg,
-                            shadowElevation = 2.dp,
-                            modifier = Modifier.size(46.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SkipPrevious,
-                                    contentDescription = "Previous chapter",
-                                    tint = inkColor.copy(alpha = if (hasChapters && state.chapterIndex > 0) 0.9f else 0.35f),
-                                )
-                            }
-                        }
+                        )
 
-                        Surface(
+                        CircularTransportButton(
+                            icon = Icons.Rounded.Replay10,
+                            contentDescription = "Rewind 10 seconds",
+                            containerColor = controlButtonBg,
+                            tint = inkColor.copy(alpha = 0.9f),
+                            size = 50.dp,
                             onClick = { onSeekDeltaMs(-10_000L) },
-                            shape = CircleShape,
-                            color = controlButtonBg,
-                            shadowElevation = 2.dp,
-                            modifier = Modifier.size(50.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Replay10,
-                                    contentDescription = "Rewind 10 seconds",
-                                    tint = inkColor.copy(alpha = 0.9f),
-                                )
-                            }
-                        }
+                        )
 
                         Surface(
                             onClick = onTogglePlayPause,
@@ -599,40 +576,24 @@ fun AudiobookListenOverlay(
                             }
                         }
 
-                        Surface(
+                        CircularTransportButton(
+                            icon = Icons.Rounded.Forward10,
+                            contentDescription = "Forward 10 seconds",
+                            containerColor = controlButtonBg,
+                            tint = inkColor.copy(alpha = 0.9f),
+                            size = 50.dp,
                             onClick = { onSeekDeltaMs(10_000L) },
-                            shape = CircleShape,
-                            color = controlButtonBg,
-                            shadowElevation = 2.dp,
-                            modifier = Modifier.size(50.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Forward10,
-                                    contentDescription = "Forward 10 seconds",
-                                    tint = inkColor.copy(alpha = 0.9f),
-                                )
-                            }
-                        }
+                        )
 
-                        Surface(
+                        CircularTransportButton(
+                            icon = Icons.Rounded.SkipNext,
+                            contentDescription = "Next chapter",
+                            enabled = canNext,
+                            containerColor = controlButtonBg,
+                            tint = inkColor.copy(alpha = if (canNext) 0.9f else 0.35f),
+                            size = 46.dp,
                             onClick = onNextChapter,
-                            enabled = hasChapters && state.chapterIndex < state.totalChapters - 1,
-                            shape = CircleShape,
-                            color = controlButtonBg,
-                            shadowElevation = 2.dp,
-                            modifier = Modifier.size(46.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SkipNext,
-                                    contentDescription = "Next chapter",
-                                    tint = inkColor.copy(
-                                        alpha = if (hasChapters && state.chapterIndex < state.totalChapters - 1) 0.9f else 0.35f,
-                                    ),
-                                )
-                            }
-                        }
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
@@ -872,6 +833,34 @@ fun AudiobookListenOverlay(
 }
 
 @Composable
+private fun CircularTransportButton(
+    icon: ImageVector,
+    contentDescription: String,
+    containerColor: Color,
+    tint: Color,
+    size: Dp,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = containerColor,
+        shadowElevation = 2.dp,
+        modifier = Modifier.size(size),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+            )
+        }
+    }
+}
+
+@Composable
 private fun AudiobookToolbarButton(
     icon: ImageVector,
     label: String,
@@ -880,29 +869,15 @@ private fun AudiobookToolbarButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val effectiveTint = tint.copy(alpha = if (enabled) 0.88f else 0.35f)
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = effectiveTint,
-            modifier = Modifier.size(22.dp),
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = effectiveTint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
+    LabeledToolbarButton(
+        icon = icon,
+        label = label,
+        contentColor = tint.copy(alpha = if (enabled) 0.88f else 0.35f),
+        onClick = onClick,
+        enabled = enabled,
+        iconSize = 22.dp,
+        modifier = modifier,
+    )
 }
 
 /**

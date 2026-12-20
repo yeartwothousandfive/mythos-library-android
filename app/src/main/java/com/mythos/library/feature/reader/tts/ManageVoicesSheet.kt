@@ -29,7 +29,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -38,7 +37,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -54,9 +52,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mythos.library.core.ui.components.ConfirmActionDialog
+import com.mythos.library.core.ui.components.RoundedSquareIconButton
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -89,6 +90,17 @@ fun ManageVoicesOverlay(
         }
     }
 
+    fun selectVoiceWithToast(voice: NarratorVoice) {
+        scope.launch {
+            voiceRepository.selectVoice(voice.id)
+            Toast.makeText(
+                context,
+                "Narrator set to ${voice.displayName}",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
@@ -105,23 +117,16 @@ fun ManageVoicesOverlay(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                Surface(
+                RoundedSquareIconButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
                     onClick = onDismiss,
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .size(42.dp)
-                        .align(Alignment.CenterStart),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    size = 42.dp,
+                    modifier = Modifier.align(Alignment.CenterStart),
+                )
                 Text(
                     text = "Manage voices",
                     style = MaterialTheme.typography.titleLarge.copy(
@@ -173,14 +178,7 @@ fun ManageVoicesOverlay(
                         isSampleLoading = sampleLoadingId == voice.id,
                         onCardClick = {
                             if (installState is VoiceInstallState.Installed) {
-                                scope.launch {
-                                    voiceRepository.selectVoice(voice.id)
-                                    Toast.makeText(
-                                        context,
-                                        "Narrator set to ${voice.displayName}",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
+                                selectVoiceWithToast(voice)
                             } else if (installState is VoiceInstallState.NotInstalled || installState is VoiceInstallState.Failed) {
                                 voiceRepository.installVoice(voice.id)
                             }
@@ -213,16 +211,7 @@ fun ManageVoicesOverlay(
                         isSelected = isSelected,
                         isSamplePlaying = samplePlayingId == voice.id,
                         isSampleLoading = sampleLoadingId == voice.id,
-                        onSelectClick = {
-                            scope.launch {
-                                voiceRepository.selectVoice(voice.id)
-                                Toast.makeText(
-                                    context,
-                                    "Narrator set to ${voice.displayName}",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                        },
+                        onSelectClick = { selectVoiceWithToast(voice) },
                         onSampleClick = { voiceRepository.playSample(voice) },
                     )
                 }
@@ -236,27 +225,16 @@ fun ManageVoicesOverlay(
 
     val toRemove = pendingRemoveVoice
     if (toRemove != null) {
-        AlertDialog(
-            onDismissRequest = { pendingRemoveVoice = null },
-            title = { Text("Remove ${toRemove.displayName}?") },
-            text = {
-                Text("This deletes the downloaded offline narrator files from your device. You can re-download it anytime.")
+        ConfirmActionDialog(
+            title = "Remove ${toRemove.displayName}?",
+            message = "This deletes the downloaded offline narrator files from your device. You can re-download it anytime.",
+            confirmLabel = "Remove",
+            isDestructive = true,
+            onConfirm = {
+                voiceRepository.removeVoice(toRemove.id)
+                pendingRemoveVoice = null
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        voiceRepository.removeVoice(toRemove.id)
-                        pendingRemoveVoice = null
-                    },
-                ) {
-                    Text("Remove", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingRemoveVoice = null }) {
-                    Text("Cancel")
-                }
-            },
+            onDismiss = { pendingRemoveVoice = null },
         )
     }
 }
@@ -363,18 +341,7 @@ private fun NeuralVoiceCard(
                             )
                         }
                         if (isSelected) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(6.dp),
-                            ) {
-                                Text(
-                                    text = "ACTIVE",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
-                            }
+                            ActiveVoiceBadge()
                         }
                     }
 
@@ -390,7 +357,10 @@ private fun NeuralVoiceCard(
                             "Downloading · $pct%"
                         }
                         VoiceInstallState.Extracting -> "Extracting voice model..."
-                        is VoiceInstallState.Failed -> "Download failed · tap Install to retry"
+                        is VoiceInstallState.Failed -> {
+                            val detail = installState.message.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                            "Download failed$detail · tap Install to retry"
+                        }
                         VoiceInstallState.NotInstalled -> {
                             String.format(Locale.US, "%.1f MB download", voice.downloadSizeMb)
                         }
@@ -467,38 +437,12 @@ private fun NeuralVoiceCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onSampleClick)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (isSampleLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                    )
-                } else {
-                    Icon(
-                        imageVector = if (isSamplePlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                Text(
-                    text = when {
-                        isSampleLoading -> "Loading sample..."
-                        isSamplePlaying -> "Stop sample"
-                        else -> "Listen to a sample"
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
+            VoiceSampleFooter(
+                isSamplePlaying = isSamplePlaying,
+                isSampleLoading = isSampleLoading,
+                onSampleClick = onSampleClick,
+                verticalPadding = 12.dp,
+            )
         }
     }
 }
@@ -560,18 +504,7 @@ private fun SystemVoiceCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (isSelected) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(6.dp),
-                            ) {
-                                Text(
-                                    text = "ACTIVE",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
-                            }
+                            ActiveVoiceBadge()
                         }
                     }
                     Text(
@@ -584,31 +517,69 @@ private fun SystemVoiceCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onSampleClick)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (isSampleLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(
-                        imageVector = if (isSamplePlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                Text(
-                    text = if (isSamplePlaying) "Stop sample" else "Listen to a sample",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
+            VoiceSampleFooter(
+                isSamplePlaying = isSamplePlaying,
+                isSampleLoading = isSampleLoading,
+                onSampleClick = onSampleClick,
+                verticalPadding = 10.dp,
+            )
         }
+    }
+}
+
+@Composable
+private fun ActiveVoiceBadge() {
+    Surface(
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(6.dp),
+    ) {
+        Text(
+            text = "ACTIVE",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun VoiceSampleFooter(
+    isSamplePlaying: Boolean,
+    isSampleLoading: Boolean,
+    onSampleClick: () -> Unit,
+    verticalPadding: Dp,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSampleClick)
+            .padding(horizontal = 16.dp, vertical = verticalPadding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (isSampleLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+            )
+        } else {
+            Icon(
+                imageVector = if (isSamplePlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Text(
+            text = when {
+                isSampleLoading -> "Loading sample..."
+                isSamplePlaying -> "Stop sample"
+                else -> "Listen to a sample"
+            },
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+        )
     }
 }

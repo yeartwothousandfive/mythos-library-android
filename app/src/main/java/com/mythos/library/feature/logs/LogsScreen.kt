@@ -34,7 +34,6 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -75,6 +74,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.logging.LogEntry
 import com.mythos.library.core.logging.LogLevel
+import com.mythos.library.core.ui.components.ConfirmActionDialog
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -154,6 +154,8 @@ fun LogsScreen(
         )
     }
 
+    val levelCounts = remember(allEntries) { allEntries.groupingBy { it.level }.eachCount() }
+
     val verticalScrollState = rememberScrollState()
     val horizontalScrollState = rememberScrollState()
 
@@ -174,20 +176,24 @@ fun LogsScreen(
     }
 
     fun copyLogsToClipboard() {
-        val report = viewModel.formatReport(selectedLevel, serverUrl)
-        val clipboard = context.getSystemService(ClipboardManager::class.java)
-        clipboard?.setPrimaryClip(ClipData.newPlainText("Mythos Library Logs", report))
-        justCopied = true
-        Toast.makeText(context, "Copied logs to clipboard", Toast.LENGTH_SHORT).show()
+        scope.launch {
+            val report = withContext(Dispatchers.Default) {
+                viewModel.formatReport(selectedLevel, serverUrl)
+            }
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            clipboard?.setPrimaryClip(ClipData.newPlainText("Mythos Library Logs", report))
+            justCopied = true
+            Toast.makeText(context, "Copied logs to clipboard", Toast.LENGTH_SHORT).show()
+        }
     }
 
     val saveLogLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream"),
     ) { uri: Uri? ->
         if (uri != null) {
-            val report = viewModel.formatReport(selectedLevel, serverUrl)
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
+                    val report = viewModel.formatReport(selectedLevel, serverUrl)
                     runCatching {
                         context.contentResolver.openOutputStream(uri)?.use { out ->
                             out.write(report.toByteArray(Charsets.UTF_8))
@@ -227,26 +233,17 @@ fun LogsScreen(
     }
 
     if (showClearDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearDialog = false },
-            title = { Text("Clear App Logs?") },
-            text = { Text("This removes all saved diagnostic log entries from this device.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.clearLogs()
-                        showClearDialog = false
-                        Toast.makeText(context, "Logs cleared", Toast.LENGTH_SHORT).show()
-                    },
-                ) {
-                    Text("Clear")
-                }
+        ConfirmActionDialog(
+            title = "Clear App Logs?",
+            message = "This removes all saved diagnostic log entries from this device.",
+            confirmLabel = "Clear",
+            isDestructive = true,
+            onConfirm = {
+                viewModel.clearLogs()
+                showClearDialog = false
+                Toast.makeText(context, "Logs cleared", Toast.LENGTH_SHORT).show()
             },
-            dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) {
-                    Text("Cancel")
-                }
-            },
+            onDismiss = { showClearDialog = false },
         )
     }
 
@@ -319,37 +316,15 @@ fun LogsScreen(
                         label = { Text("All (${allEntries.size})") },
                     )
                 }
-                item {
-                    val count = allEntries.count { it.level == LogLevel.ERROR }
-                    FilterChip(
-                        selected = selectedLevel == LogLevel.ERROR,
-                        onClick = { selectedLevelName = LogLevel.ERROR.name },
-                        label = { Text("Error ($count)") },
-                    )
-                }
-                item {
-                    val count = allEntries.count { it.level == LogLevel.WARN }
-                    FilterChip(
-                        selected = selectedLevel == LogLevel.WARN,
-                        onClick = { selectedLevelName = LogLevel.WARN.name },
-                        label = { Text("Warn ($count)") },
-                    )
-                }
-                item {
-                    val count = allEntries.count { it.level == LogLevel.INFO }
-                    FilterChip(
-                        selected = selectedLevel == LogLevel.INFO,
-                        onClick = { selectedLevelName = LogLevel.INFO.name },
-                        label = { Text("Info ($count)") },
-                    )
-                }
-                item {
-                    val count = allEntries.count { it.level == LogLevel.DEBUG }
-                    FilterChip(
-                        selected = selectedLevel == LogLevel.DEBUG,
-                        onClick = { selectedLevelName = LogLevel.DEBUG.name },
-                        label = { Text("Debug ($count)") },
-                    )
+                for (level in listOf(LogLevel.ERROR, LogLevel.WARN, LogLevel.INFO, LogLevel.DEBUG)) {
+                    item(key = level.name) {
+                        val count = levelCounts[level] ?: 0
+                        FilterChip(
+                            selected = selectedLevel == level,
+                            onClick = { selectedLevelName = level.name },
+                            label = { Text("${level.displayLabel} ($count)") },
+                        )
+                    }
                 }
                 item {
                     FilterChip(

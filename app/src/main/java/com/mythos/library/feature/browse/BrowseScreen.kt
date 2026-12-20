@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -29,6 +28,7 @@ import com.mythos.library.core.database.BookEntity
 import com.mythos.library.core.database.CollectionEntity
 import com.mythos.library.core.database.SeriesEntity
 import com.mythos.library.core.database.SmartShelfEntity
+import com.mythos.library.core.ui.components.EmptyStateCard
 import com.mythos.library.feature.annotations.PersonalNotebookSection
 
 private enum class BrowseSection(val label: String) {
@@ -90,7 +90,7 @@ fun BrowseScreen(
                 when (section) {
                     BrowseSection.COLLECTIONS -> {
                         if (collections.isEmpty()) {
-                            item { EmptyBrowseNotice("No collections synced yet.") }
+                            item { EmptyStateCard("No collections synced yet.") }
                         } else {
                             items(collections, key = { it.id }) { col ->
                                 BrowseCard(title = col.name, subtitle = col.description, count = "${col.bookCount} books")
@@ -99,7 +99,7 @@ fun BrowseScreen(
                     }
                     BrowseSection.SERIES -> {
                         if (series.isEmpty()) {
-                            item { EmptyBrowseNotice("No series synced yet.") }
+                            item { EmptyStateCard("No series synced yet.") }
                         } else {
                             items(series, key = { it.id }) { s ->
                                 BrowseCard(title = s.name, subtitle = s.description, count = "${s.bookCount} books")
@@ -108,7 +108,7 @@ fun BrowseScreen(
                     }
                     BrowseSection.SMART_SHELVES -> {
                         if (smartShelves.isEmpty()) {
-                            item { EmptyBrowseNotice("No smart shelves configured yet.") }
+                            item { EmptyStateCard("No smart shelves configured yet.") }
                         } else {
                             items(smartShelves, key = { it.id }) { shelf ->
                                 BrowseCard(title = shelf.name, subtitle = shelf.description, count = "${shelf.bookCount} matches")
@@ -126,7 +126,7 @@ fun BrowseScreen(
 private fun BrowseCard(title: String, subtitle: String?, count: String) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Column(
@@ -149,20 +149,5 @@ private fun BrowseCard(title: String, subtitle: String?, count: String) {
                 color = MaterialTheme.colorScheme.primary,
             )
         }
-    }
-}
-
-@Composable
-private fun EmptyBrowseNotice(message: String) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(16.dp),
-        )
     }
 }

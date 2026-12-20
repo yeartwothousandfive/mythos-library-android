@@ -13,7 +13,6 @@ package com.mythos.library.feature.reader.engine
 object BookLocations {
 
     private val CFI_STEP = Regex("/(\\d+)(?:\\[[^\\]]*\\])?(?::(\\d+))?")
-    private val WHITESPACE = Regex("\\s+")
 
     /** Builds an `epubcfi(...)` pointing at [locator], or null when the format/block has no CFI. */
     fun cfiFor(content: BookContent, locator: Locator): String? {
@@ -128,9 +127,6 @@ object BookLocations {
         return Locator(chapterIndex, blockIndex, offset)
     }
 
-    fun locatorFromFraction(content: BookContent, fraction: Double, chapterHint: Int? = null): Locator =
-        content.locatorForFraction(fraction, chapterHint)
-
     /**
      * Resolves a parsed position JSON using the same priority as Mythos Web:
      * non-empty CFI, then finite whole-book fraction, then section index.
@@ -155,7 +151,7 @@ object BookLocations {
     /** Serializes the reflowable position schema shared with Mythos Web (`cfi`, `sectionIndex`, `fraction`). */
     fun encodePosition(content: BookContent, locator: Locator): String {
         val cfi = cfiFor(content, locator)
-        val cfiJson = if (cfi == null) "null" else "\"${escapeJson(cfi)}\""
+        val cfiJson = if (cfi == null) "null" else "\"${ParserUtils.escapeJsonString(cfi)}\""
         val fraction = content.fractionOf(locator).coerceIn(0.0, 1.0)
         return "{\"cfi\":$cfiJson,\"sectionIndex\":${locator.chapter},\"fraction\":$fraction}"
     }
@@ -175,7 +171,7 @@ object BookLocations {
         val startLocator = Locator(chapterIndex, startBlock, startOffset)
         val endLocator = Locator(chapterIndex, endBlock, endOffset)
         val cfi = rangeCfiFor(content, startLocator, endLocator)
-        val cfiJson = if (cfi == null) "null" else "\"${escapeJson(cfi)}\""
+        val cfiJson = if (cfi == null) "null" else "\"${ParserUtils.escapeJsonString(cfi)}\""
         val fraction = content.fractionOf(startLocator).coerceIn(0.0, 1.0)
         return buildString {
             append("{\"cfi\":").append(cfiJson)
@@ -207,22 +203,9 @@ object BookLocations {
             }
             ?: candidates.firstOrNull()
         if (toc != null) return toc.label.trim()
-        val title = chapter?.title?.replace(WHITESPACE, " ")?.trim().orEmpty()
+        val title = chapter?.title?.replace(ParserUtils.WHITESPACE_REGEX, " ")?.trim().orEmpty()
         if (title.isNotEmpty()) return title
         return "Section ${locator.chapter + 1} / ${content.chapters.size.coerceAtLeast(1)}"
-    }
-
-    private fun escapeJson(value: String): String = buildString(value.length + 8) {
-        for (ch in value) {
-            when (ch) {
-                '\\' -> append("\\\\")
-                '"' -> append("\\\"")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                '\t' -> append("\\t")
-                else -> if (ch.code < 0x20) append(String.format("\\u%04x", ch.code)) else append(ch)
-            }
-        }
     }
 
     private fun parseSpineIndex(spinePart: String): Int? {
@@ -256,14 +239,14 @@ object BookLocations {
 
         // Otherwise choose the first block at or after the target in document order.
         for (index in blocks.indices) {
-            val path = blocks[index].path?.toList() ?: continue
+            val path = blocks[index].path ?: continue
             if (comparePaths(path, target) >= 0) return index
         }
         return blocks.indexOfLast { it.path != null }.takeIf { it >= 0 } ?: 0
     }
 
     /** Lexicographic element-path comparison where an ancestor sorts before its descendants. */
-    private fun comparePaths(a: List<Int>, b: List<Int>): Int {
+    private fun comparePaths(a: IntArray, b: List<Int>): Int {
         val limit = minOf(a.size, b.size)
         for (i in 0 until limit) {
             val cmp = a[i].compareTo(b[i])

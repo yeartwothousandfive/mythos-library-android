@@ -13,6 +13,7 @@ import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.ErrorResult
 import coil3.request.ImageRequest
+import com.mythos.library.core.common.shortMessage
 import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.logging.LogRedactor
 import com.mythos.library.core.network.ApiClient
@@ -60,7 +61,7 @@ class MythosApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
                         val err = result.throwable
                         appLogger.w(
                             "Covers",
-                            "Image load failed ($target): ${err.localizedMessage ?: err.javaClass.simpleName}",
+                            "Image load failed ($target): ${err.shortMessage()}",
                         )
                     }
                 },
@@ -68,17 +69,15 @@ class MythosApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
             .build()
 
     private fun createNotificationChannels() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_TRANSFERS,
-                getString(R.string.notification_channel_transfers),
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = getString(R.string.notification_channel_transfers_desc)
-            }
-            val manager = getSystemService(NotificationManager::class.java)
-            manager?.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            CHANNEL_TRANSFERS,
+            getString(R.string.notification_channel_transfers),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = getString(R.string.notification_channel_transfers_desc)
         }
+        val manager = getSystemService(NotificationManager::class.java)
+        manager?.createNotificationChannel(channel)
     }
 
     companion object {

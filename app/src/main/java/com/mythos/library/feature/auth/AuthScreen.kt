@@ -25,8 +25,6 @@ import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -47,6 +45,13 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mythos.library.core.ui.components.MythosBrandLockup
+import com.mythos.library.core.ui.components.WakingServerBanner
+
+private val PIN_PAD_ROWS = listOf(
+    listOf('1', '2', '3'),
+    listOf('4', '5', '6'),
+    listOf('7', '8', '9'),
+)
 
 @Composable
 fun AuthScreen(
@@ -80,25 +85,9 @@ fun AuthScreen(
             MythosBrandLockup(emblemSize = 88.dp)
 
             if (isWakingServer) {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text(
-                            text = "Waking up your Mythos server… this can take up to 45 seconds on free hosting.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
-                }
+                WakingServerBanner(
+                    message = "Waking up your Mythos server… this can take up to 45 seconds on free hosting.",
+                )
             }
 
             if (state.step == AuthStep.SERVER_URL) {
@@ -245,16 +234,11 @@ private fun NumericPinPad(
     onDigit: (Char) -> Unit,
     onBackspace: () -> Unit,
 ) {
-    val rows = listOf(
-        listOf('1', '2', '3'),
-        listOf('4', '5', '6'),
-        listOf('7', '8', '9'),
-    )
     Column(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        rows.forEach { row ->
+        PIN_PAD_ROWS.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 row.forEach { digit ->
                     FilledTonalButton(

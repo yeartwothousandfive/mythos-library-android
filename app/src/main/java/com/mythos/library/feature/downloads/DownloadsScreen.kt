@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.UploadFile
@@ -26,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -34,6 +34,7 @@ import com.mythos.library.core.database.BookEntity
 import com.mythos.library.core.database.DownloadEntity
 import com.mythos.library.core.sync.SyncMappers
 import com.mythos.library.core.transfer.TransferManager
+import com.mythos.library.core.ui.components.EmptyStateCard
 
 @Composable
 fun DownloadsScreen(
@@ -43,10 +44,18 @@ fun DownloadsScreen(
     onRemoveDownload: (DownloadEntity) -> Unit,
     onPickUploadFile: () -> Unit,
 ) {
-    val activeOrSaved = downloads.filter { it.status != TransferManager.STATUS_REMOVED }
-    val totalOfflineBytes = activeOrSaved
-        .filter { it.status == TransferManager.STATUS_COMPLETED }
-        .sumOf { it.totalBytes }
+    val (activeOrSaved, completedCount, totalOfflineBytes) = remember(downloads) {
+        val visible = downloads.filter { it.status != TransferManager.STATUS_REMOVED }
+        var count = 0
+        var bytes = 0L
+        for (dl in visible) {
+            if (dl.status == TransferManager.STATUS_COMPLETED) {
+                count++
+                bytes += dl.totalBytes
+            }
+        }
+        Triple(visible, count, bytes)
+    }
 
     Scaffold(
         floatingActionButton = {
@@ -66,7 +75,7 @@ fun DownloadsScreen(
         ) {
             item {
                 Card(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = MaterialTheme.shapes.medium,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -78,7 +87,7 @@ fun DownloadsScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "${SyncMappers.formatBytes(totalOfflineBytes)} stored privately on device · ${activeOrSaved.count { it.status == TransferManager.STATUS_COMPLETED }} file(s) ready offline",
+                            text = "${SyncMappers.formatBytes(totalOfflineBytes)} stored privately on device · $completedCount file(s) ready offline",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -88,17 +97,9 @@ fun DownloadsScreen(
 
             if (activeOrSaved.isEmpty()) {
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = "No offline books downloaded yet. Open any book to download it for offline reading, or tap Upload Book to add EPUB, PDF, CBZ, CBR, MOBI, or TXT files directly to your cloud library.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp),
-                        )
-                    }
+                    EmptyStateCard(
+                        "No offline books downloaded yet. Open any book to download it for offline reading, or tap Upload Book to add EPUB, PDF, CBZ, CBR, MOBI, or TXT files directly to your cloud library.",
+                    )
                 }
             } else {
                 items(activeOrSaved, key = { it.fileId }) { dl ->
@@ -107,7 +108,7 @@ fun DownloadsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onOpenBook(dl.bookId) },
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.medium,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                     ) {
                         Column(
@@ -138,11 +139,7 @@ fun DownloadsScreen(
                             }
 
                             if (dl.status == TransferManager.STATUS_DOWNLOADING || dl.status == TransferManager.STATUS_QUEUED) {
-                                val pct = if (dl.totalBytes > 0L) {
-                                    (dl.downloadedBytes.toFloat() / dl.totalBytes.toFloat()).coerceIn(0f, 1f)
-                                } else {
-                                    0f
-                                }
+                                val pct = TransferManager.downloadProgressFraction(dl.downloadedBytes, dl.totalBytes)
                                 LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth())
                             } else if (dl.status == TransferManager.STATUS_FAILED && !dl.errorMessage.isNullOrBlank()) {
                                 Text(
