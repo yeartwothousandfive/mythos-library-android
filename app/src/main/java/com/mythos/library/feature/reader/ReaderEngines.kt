@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,10 +24,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,6 +37,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -46,10 +50,17 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mythos.library.core.database.AnnotationEntity
 import com.mythos.library.core.logging.LogLevel
+import com.mythos.library.feature.reader.engine.HighlightAnchorEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.sync.Mutex
@@ -423,9 +434,14 @@ fun TxtBookReaderView(
     jumpPositionJson: String?,
     theme: ReaderTheme,
     fontSizeSp: Int,
+    highlights: List<AnnotationEntity> = emptyList(),
+    chromeVisible: Boolean = true,
     onRelocate: (positionJson: String, percent: Double, label: String) -> Unit,
     onCenterTap: () -> Unit,
     onJumpConsumed: () -> Unit,
+    onHighlightSelection: (ReaderHighlightSelection) -> Unit = {},
+    onHighlightClick: (highlightId: Long) -> Unit = {},
+    onSelectionCopied: () -> Unit = {},
     onLog: (LogLevel, String, Throwable?) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
@@ -459,6 +475,46 @@ fun TxtBookReaderView(
 
     val startIdx = ReaderHelpers.parseTxtStartParagraph(initialPositionJson, paragraphs.size)
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = startIdx)
+    val currentOnHighlightSelection by rememberUpdatedState(onHighlightSelection)
+    val currentOnHighlightClick by rememberUpdatedState(onHighlightClick)
+    val currentOnSelectionCopied by rememberUpdatedState(onSelectionCopied)
+    val currentOnCenterTap by rememberUpdatedState(onCenterTap)
+
+    val highlightsByPara = remember(paragraphs, highlights) {
+        HighlightAnchorEngine.resolveTxtHighlights(paragraphs, highlights)
+    }
+
+    val selectionHost = rememberReaderSelectionHost(
+        onHighlightText = { selectedText, color, openNoteEditor ->
+            val visibleParas = listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
+                val text = paragraphs.getOrNull(info.index) ?: return@mapNotNull null
+                info.index to text
+            }
+            val anchor = HighlightAnchorEngine.findTxtSelectionAnchor(selectedText, visibleParas)
+            val paraIdx = anchor?.paraIndex ?: listState.firstVisibleItemIndex.coerceIn(0, (paragraphs.size - 1).coerceAtLeast(0))
+            val posJson = if (anchor != null) {
+                HighlightAnchorEngine.encodeTxtHighlightPosition(
+                    paraIndex = anchor.paraIndex,
+                    startOffset = anchor.startOffset,
+                    endOffset = anchor.endOffset,
+                    totalParagraphs = paragraphs.size,
+                )
+            } else {
+                val frac = if (paragraphs.size > 1) paraIdx.toDouble() / (paragraphs.size - 1) else 1.0
+                """{"paraIndex":$paraIdx,"fraction":$frac}"""
+            }
+            currentOnHighlightSelection(
+                ReaderHighlightSelection(
+                    selectedText = selectedText,
+                    positionJson = posJson,
+                    locationLabel = "Para ${paraIdx + 1} / ${paragraphs.size}",
+                    color = color,
+                    openNoteEditor = openNoteEditor,
+                ),
+            )
+        },
+        onCopiedText = { currentOnSelectionCopied() },
+    )
 
     LaunchedEffect(jumpPositionJson) {
         if (!jumpPositionJson.isNullOrBlank()) {
@@ -479,25 +535,60 @@ fun TxtBookReaderView(
         }
     }
 
-    SelectionContainer {
-        LazyColumn(
-            state = listState,
-            modifier = modifier
-                .fillMaxSize()
-                .background(Color(theme.bgArgb))
-                .clickable(onClick = onCenterTap),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 72.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+    val textStyle = remember(fontSizeSp, theme.fgArgb) {
+        TextStyle(
+            color = Color(theme.fgArgb),
+            fontSize = fontSizeSp.sp,
+            lineHeight = (fontSizeSp * 1.65f).sp,
+            fontFamily = FontFamily.Serif,
+        )
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(theme.bgArgb))
+            .readerTapGesture(key = localFile.absolutePath, textToolbar = selectionHost.toolbar) {
+                currentOnCenterTap()
+            },
+    ) {
+        val viewportHeightPx = with(LocalDensity.current) { maxHeight.toPx() }
+        CompositionLocalProvider(
+            LocalTextToolbar provides selectionHost.toolbar,
+            LocalClipboardManager provides selectionHost.clipboard,
         ) {
-            itemsIndexed(paragraphs) { _, para ->
-                Text(
-                    text = para,
-                    color = Color(theme.fgArgb),
-                    fontSize = fontSizeSp.sp,
-                    lineHeight = (fontSizeSp * 1.65f).sp,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            SelectionContainer(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 72.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    itemsIndexed(paragraphs) { idx, para ->
+                        val paraSpans = highlightsByPara[idx].orEmpty()
+                        val displayText = remember(para, paraSpans, theme) {
+                            applyHighlightsToAnnotatedString(
+                                source = AnnotatedString(para),
+                                sliceCharStart = 0,
+                                spans = paraSpans,
+                                theme = theme,
+                                onHighlightClick = { currentOnHighlightClick(it) },
+                            )
+                        }
+                        BasicText(
+                            text = displayText,
+                            style = textStyle,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
             }
         }
+
+        SelectionHighlightBar(
+            host = selectionHost,
+            viewportHeightPx = viewportHeightPx,
+            chromeVisible = chromeVisible,
+        )
     }
 }

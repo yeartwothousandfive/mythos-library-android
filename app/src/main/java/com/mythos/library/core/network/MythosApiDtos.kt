@@ -260,8 +260,81 @@ data class CreateBookmarkRequestDto(
 )
 
 @Serializable
+data class UpdateBookmarkRequestDto(
+    val label: String,
+)
+
+@Serializable
 data class CreateBookmarkResponseDto(
     @Serializable(with = FlexibleBooleanSerializer::class) val ok: Boolean = false,
     @Serializable(with = PhpNullableAnnotationItemSerializer::class) val bookmark: AnnotationItemDto? = null,
+    val error: String? = null,
+)
+
+@Serializable
+data class CreateHighlightRequestDto(
+    @SerialName("file_id") val fileId: Long? = null,
+    val format: String? = null,
+    @SerialName("selected_text") val selectedText: String,
+    val color: String = "amber",
+    val note: String? = null,
+    val position: JsonObject,
+    @SerialName("location_label") val locationLabel: String? = null,
+)
+
+/**
+ * Uses non-null [note] (empty string clears the note on PHP) because [Json.explicitNulls] is false.
+ */
+@Serializable
+data class UpdateHighlightRequestDto(
+    val color: String,
+    val note: String,
+)
+
+@Serializable
+data class HighlightResponseDto(
+    @Serializable(with = FlexibleBooleanSerializer::class) val ok: Boolean = false,
+    @Serializable(with = PhpNullableAnnotationItemSerializer::class) val highlight: AnnotationItemDto? = null,
+    val error: String? = null,
+)
+
+@Serializable
+data class CreateNoteRequestDto(
+    @SerialName("file_id") val fileId: Long? = null,
+    val format: String? = null,
+    val title: String? = null,
+    val body: String,
+    val position: JsonObject? = null,
+    @SerialName("location_label") val locationLabel: String? = null,
+)
+
+/**
+ * Uses non-null [title] (empty string clears the title on PHP) because [Json.explicitNulls] is false.
+ */
+@Serializable
+data class UpdateNoteRequestDto(
+    val title: String,
+    val body: String,
+)
+
+@Serializable
+data class NoteResponseDto(
+    @Serializable(with = FlexibleBooleanSerializer::class) val ok: Boolean = false,
+    @Serializable(with = PhpNullableAnnotationItemSerializer::class) val note: AnnotationItemDto? = null,
+    val error: String? = null,
+)
+
+@Serializable
+data class BookAnnotationsResponseDto(
+    @Serializable(with = FlexibleBooleanSerializer::class) val ok: Boolean = false,
+    @SerialName("book_id") val bookId: Long? = null,
+    @Serializable(with = PhpSyncAnnotationsSerializer::class) val annotations: SyncAnnotationsDto = SyncAnnotationsDto(),
+    val error: String? = null,
+)
+
+@Serializable
+data class DeleteAnnotationResponseDto(
+    @Serializable(with = FlexibleBooleanSerializer::class) val ok: Boolean = false,
+    @SerialName("deleted_id") val deletedId: Long? = null,
     val error: String? = null,
 )

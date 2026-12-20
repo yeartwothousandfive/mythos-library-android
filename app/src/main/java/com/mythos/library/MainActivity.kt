@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
             val isWakingServer by statusTracker.isWakingServer.collectAsStateWithLifecycle()
             var readerBookId by rememberSaveable { mutableStateOf<Long?>(null) }
             var readerFileId by rememberSaveable { mutableStateOf<Long?>(null) }
+            var readerInitialPositionJson by rememberSaveable { mutableStateOf<String?>(null) }
             var showLogs by rememberSaveable { mutableStateOf(false) }
 
             LaunchedEffect(Unit) {
@@ -62,6 +63,7 @@ class MainActivity : ComponentActivity() {
                     appLogger.w("Auth", "Session revoked signal received — closing reader and clearing token")
                     readerBookId = null
                     readerFileId = null
+                    readerInitialPositionJson = null
                     authStore.clearTokenOnly()
                 }
             }
@@ -88,9 +90,11 @@ class MainActivity : ComponentActivity() {
                             ReaderScreen(
                                 bookId = activeReaderBook,
                                 fileId = activeReaderFile,
+                                initialTargetPositionJson = readerInitialPositionJson,
                                 onClose = {
                                     readerBookId = null
                                     readerFileId = null
+                                    readerInitialPositionJson = null
                                 },
                             )
                         }
@@ -100,9 +104,10 @@ class MainActivity : ComponentActivity() {
                                 isWakingServer = isWakingServer,
                                 incomingShareUris = sharedUris,
                                 onConsumeIncomingShares = { sharedUris = emptyList() },
-                                onOpenReader = { bId, fId ->
+                                onOpenReader = { bId, fId, targetPosJson ->
                                     readerBookId = bId
                                     readerFileId = fId
+                                    readerInitialPositionJson = targetPosJson
                                 },
                                 onOpenLogs = { showLogs = true },
                             )

@@ -24,11 +24,17 @@ interface MythosDao {
     @Query("SELECT * FROM reading_progress WHERE bookId = :bookId ORDER BY updatedAt DESC")
     fun observeProgressForBook(bookId: Long): Flow<List<ReadingProgressEntity>>
 
-    @Query("SELECT * FROM annotations WHERE bookId = :bookId ORDER BY COALESCE(updatedAt, createdAt) DESC")
+    @Query("SELECT * FROM annotations WHERE bookId = :bookId ORDER BY COALESCE(updatedAt, createdAt) DESC, id DESC")
     fun observeAnnotationsForBook(bookId: Long): Flow<List<AnnotationEntity>>
 
-    @Query("SELECT * FROM annotations ORDER BY COALESCE(updatedAt, createdAt) DESC")
+    @Query("SELECT * FROM annotations ORDER BY COALESCE(updatedAt, createdAt) DESC, id DESC")
     fun observeAllAnnotations(): Flow<List<AnnotationEntity>>
+
+    @Query("DELETE FROM annotations WHERE type = :type AND id = :id")
+    suspend fun deleteAnnotation(type: String, id: Long)
+
+    @Query("DELETE FROM annotations WHERE bookId = :bookId")
+    suspend fun deleteAnnotationsForBook(bookId: Long)
 
     @Query("UPDATE books SET isFavorite = :isFavorite WHERE id = :bookId")
     suspend fun updateBookFavorite(bookId: Long, isFavorite: Boolean)

@@ -4,7 +4,6 @@ import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,15 +15,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.TextFormat
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -56,7 +56,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mythos.library.core.annotations.AnnotationType
+import com.mythos.library.core.database.AnnotationEntity
 import com.mythos.library.core.logging.LogLevel
+import com.mythos.library.feature.annotations.AnnotationEditorMode
+import com.mythos.library.feature.annotations.AnnotationEditorSheet
+import com.mythos.library.feature.annotations.DeleteAnnotationConfirmDialog
+import com.mythos.library.feature.annotations.ReaderNotebookSheet
+import com.mythos.library.feature.annotations.ReaderNotebookTab
 
 private val REFLOWABLE_BOOK_FORMATS = setOf("epub", "mobi", "azw", "azw3", "kf8")
 
@@ -68,6 +75,7 @@ private fun isReflowableBookFormat(format: String?): Boolean =
 fun ReaderScreen(
     bookId: Long,
     fileId: Long,
+    initialTargetPositionJson: String? = null,
     onClose: () -> Unit,
     viewModel: ReaderViewModel = hiltViewModel(),
 ) {
@@ -75,10 +83,13 @@ fun ReaderScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showChrome by rememberSaveable { mutableStateOf(true) }
     var showAppearanceSheet by remember { mutableStateOf(false) }
-    var showBookmarksSheet by remember { mutableStateOf(false) }
+    var showNotebookSheet by remember { mutableStateOf(false) }
+    var notebookInitialTab by remember { mutableStateOf(ReaderNotebookTab.BOOKMARKS) }
+    var editorMode by remember { mutableStateOf<AnnotationEditorMode?>(null) }
+    var pendingDelete by remember { mutableStateOf<AnnotationEntity?>(null) }
 
-    LaunchedEffect(bookId, fileId) {
-        viewModel.load(bookId, fileId)
+    LaunchedEffect(bookId, fileId, initialTargetPositionJson) {
+        viewModel.load(bookId, fileId, initialTargetPositionJson)
     }
 
     DisposableEffect(Unit) {
@@ -91,6 +102,37 @@ fun ReaderScreen(
         state.statusNotice?.let { msg ->
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             viewModel.consumeNotice()
+        }
+    }
+
+    val handleHighlightSelection: (ReaderHighlightSelection) -> Unit = { sel ->
+        val book = state.book
+        if (book != null) {
+            if (sel.openNoteEditor) {
+                editorMode = AnnotationEditorMode.CreateHighlight(
+                    bookId = book.id,
+                    fileId = state.file?.id,
+                    format = state.file?.format,
+                    quoteText = sel.selectedText,
+                    positionJson = sel.positionJson,
+                    locationLabel = sel.locationLabel,
+                    initialColor = sel.color,
+                )
+            } else {
+                viewModel.createHighlight(
+                    selectedText = sel.selectedText,
+                    color = sel.color,
+                    note = null,
+                    positionJson = sel.positionJson,
+                    locationLabel = sel.locationLabel,
+                )
+            }
+        }
+    }
+
+    val handleInlineHighlightClick: (Long) -> Unit = { highlightId ->
+        viewModel.findHighlightById(highlightId)?.let { hl ->
+            editorMode = AnnotationEditorMode.EditHighlight(hl)
         }
     }
 
@@ -154,9 +196,14 @@ fun ReaderScreen(
                         theme = state.theme,
                         fontSizeSp = state.fontSizeSp,
                         continuousScroll = state.continuousScroll,
+                        highlights = state.highlights,
+                        chromeVisible = showChrome,
                         onRelocate = viewModel::onPositionChanged,
                         onCenterTap = { showChrome = !showChrome },
                         onJumpConsumed = viewModel::consumeJumpPosition,
+                        onHighlightSelection = handleHighlightSelection,
+                        onHighlightClick = handleInlineHighlightClick,
+                        onSelectionCopied = viewModel::notifyCopiedToClipboard,
                         onLog = viewModel::logEngineEvent,
                     )
                     "pdf" -> PdfBookReaderView(
@@ -186,9 +233,14 @@ fun ReaderScreen(
                         jumpPositionJson = state.jumpPositionJson,
                         theme = state.theme,
                         fontSizeSp = state.fontSizeSp,
+                        highlights = state.highlights,
+                        chromeVisible = showChrome,
                         onRelocate = viewModel::onPositionChanged,
                         onCenterTap = { showChrome = !showChrome },
                         onJumpConsumed = viewModel::consumeJumpPosition,
+                        onHighlightSelection = handleHighlightSelection,
+                        onHighlightClick = handleInlineHighlightClick,
+                        onSelectionCopied = viewModel::notifyCopiedToClipboard,
                         onLog = viewModel::logEngineEvent,
                     )
                     else -> {
@@ -256,11 +308,41 @@ fun ReaderScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = viewModel::addBookmarkHere) {
-                            Icon(Icons.Rounded.BookmarkAdd, contentDescription = "Bookmark current position")
+                        val isBookmarked = state.isNearCurrentBookmark
+                        IconButton(
+                            onClick = {
+                                if (isBookmarked) {
+                                    notebookInitialTab = ReaderNotebookTab.BOOKMARKS
+                                    showNotebookSheet = true
+                                } else {
+                                    viewModel.addBookmarkHere()
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                contentDescription = if (isBookmarked) "View bookmarks" else "Bookmark current position",
+                                tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
                         }
-                        IconButton(onClick = { showBookmarksSheet = true }) {
-                            Icon(Icons.Rounded.Bookmarks, contentDescription = "Bookmarks")
+                        IconButton(
+                            onClick = {
+                                notebookInitialTab = ReaderNotebookTab.BOOKMARKS
+                                showNotebookSheet = true
+                            },
+                        ) {
+                            val totalCount = state.totalAnnotationsCount
+                            BadgedBox(
+                                badge = {
+                                    if (totalCount > 0) {
+                                        Badge {
+                                            Text(if (totalCount > 99) "99+" else totalCount.toString())
+                                        }
+                                    }
+                                },
+                            ) {
+                                Icon(Icons.Rounded.Bookmarks, contentDescription = "Notebook: bookmarks, highlights, and notes")
+                            }
                         }
                         IconButton(onClick = { showAppearanceSheet = true }) {
                             Icon(Icons.Rounded.TextFormat, contentDescription = "Appearance")
@@ -313,6 +395,7 @@ fun ReaderScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -379,53 +462,89 @@ fun ReaderScreen(
         }
     }
 
-    if (showBookmarksSheet) {
-        ModalBottomSheet(onDismissRequest = { showBookmarksSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("Bookmarks (${state.bookmarks.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                if (state.bookmarks.isEmpty()) {
-                    Text(
-                        text = "No bookmarks saved yet. Tap the bookmark icon in the top bar to mark this page.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(state.bookmarks, key = { it.id }) { bm ->
-                            Surface(
-                                tonalElevation = 2.dp,
-                                shape = MaterialTheme.shapes.medium,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        viewModel.jumpToBookmark(bm)
-                                        showBookmarksSheet = false
-                                    },
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text(
-                                        text = bm.label ?: bm.locationLabel ?: "Bookmark",
-                                        style = MaterialTheme.typography.titleSmall,
-                                    )
-                                    if (!bm.locationLabel.isNullOrBlank()) {
-                                        Text(
-                                            text = bm.locationLabel,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+    if (showNotebookSheet) {
+        ReaderNotebookSheet(
+            initialTab = notebookInitialTab,
+            bookmarks = state.bookmarks,
+            highlights = state.highlights,
+            notes = state.notes,
+            currentLocationLabel = state.currentLabel,
+            hasCurrentPosition = !state.currentPositionJson.isNullOrBlank(),
+            onDismiss = { showNotebookSheet = false },
+            onCreateBookmark = { label -> viewModel.addBookmarkHere(label) },
+            onOpenManualHighlight = {
+                val book = state.book ?: return@ReaderNotebookSheet
+                showNotebookSheet = false
+                editorMode = AnnotationEditorMode.CreateHighlight(
+                    bookId = book.id,
+                    fileId = state.file?.id,
+                    format = state.file?.format,
+                    quoteText = null,
+                    positionJson = state.currentPositionJson,
+                    locationLabel = state.currentLabel.takeIf { it.isNotBlank() },
+                )
+            },
+            onCreateNote = { title, body -> viewModel.createNote(title, body) },
+            onJumpToAnnotation = { ann ->
+                viewModel.jumpToAnnotation(ann)
+                showNotebookSheet = false
+            },
+            onEditAnnotation = { ann ->
+                showNotebookSheet = false
+                editorMode = when (ann.type) {
+                    AnnotationType.HIGHLIGHT -> AnnotationEditorMode.EditHighlight(ann)
+                    AnnotationType.NOTE -> AnnotationEditorMode.EditNote(ann)
+                    else -> AnnotationEditorMode.EditBookmark(ann)
                 }
-                Spacer(modifier = Modifier.height(16.dp))
-            }
-        }
+            },
+            onDeleteAnnotation = { ann ->
+                pendingDelete = ann
+            },
+        )
+    }
+
+    val activeEditor = editorMode
+    if (activeEditor != null) {
+        AnnotationEditorSheet(
+            mode = activeEditor,
+            isSaving = state.isSavingAnnotation,
+            onDismiss = { editorMode = null },
+            onSaveNewHighlight = { text, color, note, locLabel ->
+                val mode = activeEditor as? AnnotationEditorMode.CreateHighlight ?: return@AnnotationEditorSheet
+                viewModel.createHighlight(
+                    selectedText = text,
+                    color = color,
+                    note = note,
+                    positionJson = mode.positionJson,
+                    locationLabel = locLabel,
+                    onDone = { editorMode = null },
+                )
+            },
+            onUpdateHighlight = { item, color, note ->
+                viewModel.updateHighlight(item, color, note, onDone = { editorMode = null })
+            },
+            onUpdateNote = { item, title, body ->
+                viewModel.updateNote(item, title, body, onDone = { editorMode = null })
+            },
+            onUpdateBookmark = { item, label ->
+                viewModel.updateBookmark(item, label, onDone = { editorMode = null })
+            },
+            onRequestDelete = { item ->
+                editorMode = null
+                pendingDelete = item
+            },
+        )
+    }
+
+    val toDelete = pendingDelete
+    if (toDelete != null) {
+        DeleteAnnotationConfirmDialog(
+            annotation = toDelete,
+            onConfirm = {
+                viewModel.deleteAnnotation(toDelete)
+                pendingDelete = null
+            },
+            onDismiss = { pendingDelete = null },
+        )
     }
 }

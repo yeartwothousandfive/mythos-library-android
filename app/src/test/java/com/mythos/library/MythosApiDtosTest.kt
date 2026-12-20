@@ -1,9 +1,16 @@
 package com.mythos.library
 
+import com.mythos.library.core.network.BookAnnotationsResponseDto
+import com.mythos.library.core.network.DeleteAnnotationResponseDto
 import com.mythos.library.core.network.FileSourceResponseDto
+import com.mythos.library.core.network.HighlightResponseDto
+import com.mythos.library.core.network.NoteResponseDto
 import com.mythos.library.core.network.SaveProgressResponseDto
 import com.mythos.library.core.network.SyncResponseDto
+import com.mythos.library.core.network.UpdateHighlightRequestDto
+import com.mythos.library.core.network.UpdateNoteRequestDto
 import com.mythos.library.core.network.UploadInitResponseDto
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -212,5 +219,52 @@ class MythosApiDtosTest {
         val progressResp = json.decodeFromString<SaveProgressResponseDto>(progressRespRaw)
         assertFalse(progressResp.ok)
         assertNull(progressResp.serverProgress)
+    }
+
+    @Test
+    fun serializesAndDeserializesAnnotationDtosWithEmptyNoteAndTitleClearing() {
+        val updateHl = json.encodeToString(UpdateHighlightRequestDto(color = "sage", note = ""))
+        assertTrue(updateHl.contains("\"color\":\"sage\""))
+        assertTrue(updateHl.contains("\"note\":\"\""))
+
+        val updateNote = json.encodeToString(UpdateNoteRequestDto(title = "", body = "Updated thought"))
+        assertTrue(updateNote.contains("\"title\":\"\""))
+        assertTrue(updateNote.contains("\"body\":\"Updated thought\""))
+
+        val hlResp = json.decodeFromString<HighlightResponseDto>(
+            """
+            {
+              "ok": true,
+              "highlight": {
+                "id": 7,
+                "book_id": 2,
+                "book_file_id": 11,
+                "format": "epub",
+                "selected_text": "Memorable quote",
+                "color": "violet",
+                "note": "My commentary",
+                "position": {"cfi": "epubcfi(/6/2!/4/2,/1:0,/1:15)", "sectionIndex": 0, "fraction": 0.12},
+                "location_label": "Chapter 1",
+                "created_at": "2026-12-20 12:00:00",
+                "updated_at": "2026-12-20 12:00:00"
+              }
+            }
+            """.trimIndent(),
+        )
+        assertTrue(hlResp.ok)
+        assertEquals("violet", hlResp.highlight?.color)
+        assertEquals("Memorable quote", hlResp.highlight?.selectedText)
+
+        val emptyNoteResp = json.decodeFromString<NoteResponseDto>("""{"ok": false, "note": [], "error": "Invalid"}""")
+        assertFalse(emptyNoteResp.ok)
+        assertNull(emptyNoteResp.note)
+
+        val bookAnnResp = json.decodeFromString<BookAnnotationsResponseDto>("""{"ok": 1, "book_id": 2, "annotations": []}""")
+        assertTrue(bookAnnResp.ok)
+        assertTrue(bookAnnResp.annotations.highlights.isEmpty())
+
+        val delResp = json.decodeFromString<DeleteAnnotationResponseDto>("""{"ok": true, "deleted_id": 7}""")
+        assertTrue(delResp.ok)
+        assertEquals(7L, delResp.deletedId)
     }
 }

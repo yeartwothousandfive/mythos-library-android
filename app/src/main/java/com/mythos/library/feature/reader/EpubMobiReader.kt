@@ -5,9 +5,6 @@ import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -47,14 +44,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalTextToolbar
-import androidx.compose.ui.platform.TextToolbar
-import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
@@ -71,17 +65,21 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mythos.library.core.database.AnnotationEntity
 import com.mythos.library.core.logging.LogLevel
 import com.mythos.library.core.ui.theme.MythosPalette
 import com.mythos.library.feature.reader.engine.Block
 import com.mythos.library.feature.reader.engine.BookContent
 import com.mythos.library.feature.reader.engine.BookLocations
+import com.mythos.library.feature.reader.engine.HighlightAnchorEngine
+import com.mythos.library.feature.reader.engine.HighlightSpan
 import com.mythos.library.feature.reader.engine.InlineStyle
 import com.mythos.library.feature.reader.engine.Locator
 import com.mythos.library.feature.reader.engine.NativeBook
 import com.mythos.library.feature.reader.engine.NativeBookLoader
 import com.mythos.library.feature.reader.engine.RichText
 import com.mythos.library.feature.reader.engine.TextRole
+import com.mythos.library.feature.reader.engine.VisibleTextSlice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -167,33 +165,6 @@ private fun readerTextSelectionColors(theme: ReaderTheme): TextSelectionColors =
     )
 }
 
-/**
- * Recognizes a quick, stationary tap without interfering with [SelectionContainer] long-press word
- * selection, selection handle dragging, or dismissing an active selection.
- */
-private fun Modifier.readerTapGesture(
-    key: Any?,
-    textToolbar: TextToolbar,
-    onTap: (xFraction: Float) -> Unit,
-): Modifier = pointerInput(key, textToolbar) {
-    awaitEachGesture {
-        val down = awaitFirstDown(
-            requireUnconsumed = false,
-            pass = PointerEventPass.Initial,
-        )
-        val hadSelection = textToolbar.status == TextToolbarStatus.Shown
-        val up = waitForUpOrCancellation(pass = PointerEventPass.Main)
-        if (up != null && !up.isConsumed && !hadSelection && textToolbar.status != TextToolbarStatus.Shown) {
-            val distance = (up.position - down.position).getDistance()
-            val duration = up.uptimeMillis - down.uptimeMillis
-            if (distance <= viewConfiguration.touchSlop && duration < viewConfiguration.longPressTimeoutMillis) {
-                val width = size.width.toFloat().coerceAtLeast(1f)
-                onTap(up.position.x / width)
-            }
-        }
-    }
-}
-
 @Composable
 fun EpubMobiReaderView(
     localFile: File,
@@ -203,9 +174,14 @@ fun EpubMobiReaderView(
     theme: ReaderTheme,
     fontSizeSp: Int,
     continuousScroll: Boolean = false,
+    highlights: List<AnnotationEntity> = emptyList(),
+    chromeVisible: Boolean = true,
     onRelocate: (positionJson: String, percent: Double, label: String) -> Unit,
     onCenterTap: () -> Unit,
     onJumpConsumed: () -> Unit,
+    onHighlightSelection: (ReaderHighlightSelection) -> Unit = {},
+    onHighlightClick: (highlightId: Long) -> Unit = {},
+    onSelectionCopied: () -> Unit = {},
     onLog: (LogLevel, String, Throwable?) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
@@ -288,9 +264,14 @@ fun EpubMobiReaderView(
                         jumpPositionJson = jumpPositionJson,
                         theme = theme,
                         fontSizeSp = fontSizeSp,
+                        highlights = highlights,
+                        chromeVisible = chromeVisible,
                         onPosition = onModePosition,
                         onJumpConsumed = { currentOnJumpConsumed() },
                         onCenterTap = onCenterTap,
+                        onHighlightSelection = onHighlightSelection,
+                        onHighlightClick = onHighlightClick,
+                        onSelectionCopied = onSelectionCopied,
                         onLog = { level, msg, err -> currentOnLog(level, msg, err) },
                     )
                 } else {
@@ -300,9 +281,14 @@ fun EpubMobiReaderView(
                         jumpPositionJson = jumpPositionJson,
                         theme = theme,
                         fontSizeSp = fontSizeSp,
+                        highlights = highlights,
+                        chromeVisible = chromeVisible,
                         onPosition = onModePosition,
                         onJumpConsumed = { currentOnJumpConsumed() },
                         onCenterTap = onCenterTap,
+                        onHighlightSelection = onHighlightSelection,
+                        onHighlightClick = onHighlightClick,
+                        onSelectionCopied = onSelectionCopied,
                         onLog = { level, msg, err -> currentOnLog(level, msg, err) },
                     )
                 }
@@ -317,6 +303,7 @@ fun EpubMobiReaderView(
 
 private data class PageTextSlice(
     val annotated: AnnotatedString,
+    val charStart: Int,
     val style: TextStyle,
     val role: TextRole,
     val align: TextAlign,
@@ -555,6 +542,7 @@ private suspend fun paginateChapter(
                     val item = PageItem.Text(
                         slice = PageTextSlice(
                             annotated = sliceAnnotated(annotated, charStart, charEnd),
+                            charStart = charStart,
                             style = style,
                             role = block.role,
                             align = style.textAlign,
@@ -619,9 +607,14 @@ private fun PaginatedBookReader(
     jumpPositionJson: String?,
     theme: ReaderTheme,
     fontSizeSp: Int,
+    highlights: List<AnnotationEntity>,
+    chromeVisible: Boolean,
     onPosition: (Locator, String, Double, String) -> Unit,
     onJumpConsumed: () -> Unit,
     onCenterTap: () -> Unit,
+    onHighlightSelection: (ReaderHighlightSelection) -> Unit,
+    onHighlightClick: (Long) -> Unit,
+    onSelectionCopied: () -> Unit,
     onLog: (LogLevel, String, Throwable?) -> Unit,
 ) {
     BoxWithConstraints(
@@ -630,6 +623,7 @@ private fun PaginatedBookReader(
             .background(Color(theme.bgArgb)),
     ) {
         val density = LocalDensity.current
+        val viewportHeightPx = with(density) { maxHeight.toPx() }
         val contentWidthPx = with(density) {
             (maxWidth - (PAGE_HORIZONTAL_PADDING_DP * 2).dp).coerceAtLeast(0.dp).roundToPx()
         }
@@ -648,13 +642,15 @@ private fun PaginatedBookReader(
         val bitmapCache = remember(content) { newBitmapCache() }
         val chapterCache = remember(content, layoutKey) { LruCache<Int, List<ReaderPage>>(CHAPTER_PAGE_CACHE_SIZE) }
         val coroutineScope = rememberCoroutineScope()
-        val textToolbar = LocalTextToolbar.current
         val focusManager = LocalFocusManager.current
         val selectionColors = remember(theme) { readerTextSelectionColors(theme) }
         val currentOnLog by rememberUpdatedState(onLog)
         val currentOnJumpConsumed by rememberUpdatedState(onJumpConsumed)
         val currentOnPosition by rememberUpdatedState(onPosition)
         val currentOnCenterTap by rememberUpdatedState(onCenterTap)
+        val currentOnHighlightSelection by rememberUpdatedState(onHighlightSelection)
+        val currentOnHighlightClick by rememberUpdatedState(onHighlightClick)
+        val currentOnSelectionCopied by rememberUpdatedState(onSelectionCopied)
 
         var session by remember(content, layoutKey) { mutableStateOf<PagerSession?>(null) }
         var resolvedPrevChapter by remember(content, layoutKey) { mutableStateOf<Int?>(null) }
@@ -669,6 +665,49 @@ private fun PaginatedBookReader(
         var isPagerScrolling by remember(content, layoutKey) { mutableStateOf(false) }
         var emptyBook by remember(content, layoutKey) { mutableStateOf(false) }
         var paginationError by remember(content, layoutKey) { mutableStateOf<String?>(null) }
+
+        val selectionHost = rememberReaderSelectionHost(
+            onHighlightText = { selectedText, color, openNoteEditor ->
+                val active = session ?: return@rememberReaderSelectionHost
+                val page = active.pages.getOrNull(currentPageInChapter) ?: return@rememberReaderSelectionHost
+                val visibleSlices = page.items.mapNotNull { item ->
+                    if (item is PageItem.Text) {
+                        VisibleTextSlice(
+                            chapterIndex = page.startLocator.chapter,
+                            blockIndex = item.blockIndex,
+                            charStartInBlock = item.slice.charStart,
+                            text = item.slice.annotated.text,
+                        )
+                    } else {
+                        null
+                    }
+                }
+                val anchor = HighlightAnchorEngine.findSelectionAnchor(selectedText, visibleSlices)
+                val positionJson = if (anchor != null) {
+                    BookLocations.encodeHighlightPosition(
+                        content = content,
+                        chapterIndex = anchor.chapterIndex,
+                        startBlock = anchor.startBlock,
+                        startOffset = anchor.startOffset,
+                        endBlock = anchor.endBlock,
+                        endOffset = anchor.endOffset,
+                    )
+                } else {
+                    BookLocations.encodePosition(content, page.startLocator)
+                }
+                val locLocator = anchor?.let { Locator(it.chapterIndex, it.startBlock, it.startOffset) } ?: page.startLocator
+                currentOnHighlightSelection(
+                    ReaderHighlightSelection(
+                        selectedText = selectedText,
+                        positionJson = positionJson,
+                        locationLabel = BookLocations.labelFor(content, locLocator),
+                        color = color,
+                        openNoteEditor = openNoteEditor,
+                    ),
+                )
+            },
+            onCopiedText = { currentOnSelectionCopied() },
+        )
 
         suspend fun ensureChapterPaginated(chapterIndex: Int): List<ReaderPage> {
             chapterCache.get(chapterIndex)?.let { return it }
@@ -938,7 +977,7 @@ private fun PaginatedBookReader(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .readerTapGesture(key = activeSession.id, textToolbar = textToolbar) { xFraction ->
+                            .readerTapGesture(key = activeSession.id, textToolbar = selectionHost.toolbar) { xFraction ->
                                 when {
                                     xFraction < 0.28f -> {
                                         val target = (pagerState.currentPage - 1).coerceAtLeast(0)
@@ -980,13 +1019,26 @@ private fun PaginatedBookReader(
                                 null -> null
                             }
                             if (pageToRender != null) {
-                                CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
+                                val chapterHighlights = remember(content, pageToRender.startLocator.chapter, highlights) {
+                                    HighlightAnchorEngine.resolveChapterHighlights(
+                                        content = content,
+                                        chapterIndex = pageToRender.startLocator.chapter,
+                                        highlights = highlights,
+                                    )
+                                }
+                                CompositionLocalProvider(
+                                    LocalTextSelectionColors provides selectionColors,
+                                    LocalTextToolbar provides selectionHost.toolbar,
+                                    LocalClipboardManager provides selectionHost.clipboard,
+                                ) {
                                     SelectionContainer(modifier = Modifier.fillMaxSize()) {
                                         PaginatedPageContent(
                                             page = pageToRender,
                                             content = content,
                                             theme = theme,
                                             bitmapCache = bitmapCache,
+                                            chapterHighlights = chapterHighlights,
+                                            onHighlightClick = { currentOnHighlightClick(it) },
                                         )
                                     }
                                 }
@@ -1001,6 +1053,12 @@ private fun PaginatedBookReader(
                                 }
                             }
                         }
+
+                        SelectionHighlightBar(
+                            host = selectionHost,
+                            viewportHeightPx = viewportHeightPx,
+                            chromeVisible = chromeVisible,
+                        )
                     }
                 }
             }
@@ -1014,6 +1072,8 @@ private fun PaginatedPageContent(
     content: BookContent,
     theme: ReaderTheme,
     bitmapCache: LruCache<String, Bitmap>,
+    chapterHighlights: Map<Int, List<HighlightSpan>>,
+    onHighlightClick: (Long) -> Unit,
 ) {
     Box(
         modifier = Modifier
@@ -1033,6 +1093,8 @@ private fun PaginatedPageContent(
                 content = content,
                 theme = theme,
                 bitmapCache = bitmapCache,
+                blockHighlights = emptyList(),
+                onHighlightClick = onHighlightClick,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -1046,6 +1108,8 @@ private fun PaginatedPageContent(
                         content = content,
                         theme = theme,
                         bitmapCache = bitmapCache,
+                        blockHighlights = chapterHighlights[item.blockIndex].orEmpty(),
+                        onHighlightClick = onHighlightClick,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -1060,12 +1124,23 @@ private fun PageItemView(
     content: BookContent,
     theme: ReaderTheme,
     bitmapCache: LruCache<String, Bitmap>,
+    blockHighlights: List<HighlightSpan>,
+    onHighlightClick: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     when (item) {
         is PageItem.Text -> {
+            val displayText = remember(item.slice.annotated, item.slice.charStart, blockHighlights, theme) {
+                applyHighlightsToAnnotatedString(
+                    source = item.slice.annotated,
+                    sliceCharStart = item.slice.charStart,
+                    spans = blockHighlights,
+                    theme = theme,
+                    onHighlightClick = onHighlightClick,
+                )
+            }
             BasicText(
-                text = item.slice.annotated,
+                text = displayText,
                 style = item.slice.style.copy(color = Color(theme.fgArgb)),
                 modifier = modifier.padding(start = (item.slice.indent * INDENT_STEP_DP).dp),
             )
@@ -1133,18 +1208,25 @@ private fun ContinuousScrollBookReader(
     jumpPositionJson: String?,
     theme: ReaderTheme,
     fontSizeSp: Int,
+    highlights: List<AnnotationEntity>,
+    chromeVisible: Boolean,
     onPosition: (Locator, String, Double, String) -> Unit,
     onJumpConsumed: () -> Unit,
     onCenterTap: () -> Unit,
+    onHighlightSelection: (ReaderHighlightSelection) -> Unit,
+    onHighlightClick: (Long) -> Unit,
+    onSelectionCopied: () -> Unit,
     onLog: (LogLevel, String, Throwable?) -> Unit,
 ) {
     val listState = rememberLazyListState()
     val bitmapCache = remember(content) { newBitmapCache() }
-    val textToolbar = LocalTextToolbar.current
     val selectionColors = remember(theme) { readerTextSelectionColors(theme) }
     val currentOnJumpConsumed by rememberUpdatedState(onJumpConsumed)
     val currentOnPosition by rememberUpdatedState(onPosition)
     val currentOnCenterTap by rememberUpdatedState(onCenterTap)
+    val currentOnHighlightSelection by rememberUpdatedState(onHighlightSelection)
+    val currentOnHighlightClick by rememberUpdatedState(onHighlightClick)
+    val currentOnSelectionCopied by rememberUpdatedState(onSelectionCopied)
     val currentOnLog by rememberUpdatedState(onLog)
 
     var entries by remember(content) { mutableStateOf<List<ScrollEntry>?>(null) }
@@ -1155,6 +1237,47 @@ private fun ContinuousScrollBookReader(
     var pendingJump by remember(content) { mutableStateOf<Locator?>(null) }
     var jumpNonce by remember(content) { mutableIntStateOf(0) }
     var readyForReporting by remember(content) { mutableStateOf(false) }
+
+    val chapterHighlightCache = remember(content, highlights) { HashMap<Int, Map<Int, List<HighlightSpan>>>() }
+    val selectionHost = rememberReaderSelectionHost(
+        onHighlightText = { selectedText, color, openNoteEditor ->
+            val currentList = entries ?: return@rememberReaderSelectionHost
+            val visibleSlices = listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
+                val entry = currentList.getOrNull(info.index) ?: return@mapNotNull null
+                val tb = entry.blockData as? Block.Text ?: return@mapNotNull null
+                VisibleTextSlice(
+                    chapterIndex = entry.chapter,
+                    blockIndex = entry.block,
+                    charStartInBlock = 0,
+                    text = tb.text.text,
+                )
+            }
+            val anchor = HighlightAnchorEngine.findSelectionAnchor(selectedText, visibleSlices)
+            val positionJson = if (anchor != null) {
+                BookLocations.encodeHighlightPosition(
+                    content = content,
+                    chapterIndex = anchor.chapterIndex,
+                    startBlock = anchor.startBlock,
+                    startOffset = anchor.startOffset,
+                    endBlock = anchor.endBlock,
+                    endOffset = anchor.endOffset,
+                )
+            } else {
+                BookLocations.encodePosition(content, currentLocator)
+            }
+            val locLocator = anchor?.let { Locator(it.chapterIndex, it.startBlock, it.startOffset) } ?: currentLocator
+            currentOnHighlightSelection(
+                ReaderHighlightSelection(
+                    selectedText = selectedText,
+                    positionJson = positionJson,
+                    locationLabel = BookLocations.labelFor(content, locLocator),
+                    color = color,
+                    openNoteEditor = openNoteEditor,
+                ),
+            )
+        },
+        onCopiedText = { currentOnSelectionCopied() },
+    )
 
     LaunchedEffect(content, jumpPositionJson) {
         if (!jumpPositionJson.isNullOrBlank()) {
@@ -1337,15 +1460,20 @@ private fun ContinuousScrollBookReader(
             }
         }
         else -> {
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color(theme.bgArgb))
-                    .readerTapGesture(key = content, textToolbar = textToolbar) {
+                    .readerTapGesture(key = content, textToolbar = selectionHost.toolbar) {
                         currentOnCenterTap()
                     },
             ) {
-                CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
+                val viewportHeightPx = with(LocalDensity.current) { maxHeight.toPx() }
+                CompositionLocalProvider(
+                    LocalTextSelectionColors provides selectionColors,
+                    LocalTextToolbar provides selectionHost.toolbar,
+                    LocalClipboardManager provides selectionHost.clipboard,
+                ) {
                     SelectionContainer(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
                             state = listState,
@@ -1365,11 +1493,28 @@ private fun ContinuousScrollBookReader(
                                 when (val block = entry.blockData) {
                                     is Block.Text -> {
                                         val annotated = remember(block.text) { block.text.toAnnotatedString() }
+                                        val chapterSpans = chapterHighlightCache.getOrPut(entry.chapter) {
+                                            HighlightAnchorEngine.resolveChapterHighlights(
+                                                content = content,
+                                                chapterIndex = entry.chapter,
+                                                highlights = highlights,
+                                            )
+                                        }
+                                        val blockSpans = chapterSpans[entry.block].orEmpty()
+                                        val displayText = remember(annotated, blockSpans, theme) {
+                                            applyHighlightsToAnnotatedString(
+                                                source = annotated,
+                                                sliceCharStart = 0,
+                                                spans = blockSpans,
+                                                theme = theme,
+                                                onHighlightClick = { currentOnHighlightClick(it) },
+                                            )
+                                        }
                                         val style = remember(block, fontSizeSp, theme.fgArgb) {
                                             blockTextStyle(block, fontSizeSp).copy(color = Color(theme.fgArgb))
                                         }
                                         BasicText(
-                                            text = annotated,
+                                            text = displayText,
                                             style = style,
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1403,6 +1548,12 @@ private fun ContinuousScrollBookReader(
                         }
                     }
                 }
+
+                SelectionHighlightBar(
+                    host = selectionHost,
+                    viewportHeightPx = viewportHeightPx,
+                    chromeVisible = chromeVisible,
+                )
             }
         }
     }

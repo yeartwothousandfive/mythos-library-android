@@ -35,15 +35,64 @@ object BookLocations {
     }
 
     /**
-     * Resolves a web-written CFI against the parsed document. Returns null when the CFI cannot be
-     * understood so the caller can fall back to fraction/section.
+     * Builds a range `epubcfi(parent,start,end)` spanning [startLocator]..[endLocator] within the
+     * same chapter so foliate-js on Mythos Web can render Android-created highlights inline.
+     */
+    fun rangeCfiFor(content: BookContent, startLocator: Locator, endLocator: Locator): String? {
+        if (content.format != BookFormat.EPUB) return null
+        if (startLocator.chapter != endLocator.chapter) return cfiFor(content, startLocator)
+        val chapter = content.chapters.getOrNull(startLocator.chapter) ?: return null
+        val startBlock = chapter.blocks.getOrNull(startLocator.block) as? Block.Text ?: return cfiFor(content, startLocator)
+        val endBlock = chapter.blocks.getOrNull(endLocator.block) as? Block.Text ?: return cfiFor(content, startLocator)
+        val startPath = startBlock.path?.takeIf { it.isNotEmpty() } ?: return null
+        val endPath = endBlock.path?.takeIf { it.isNotEmpty() } ?: return null
+
+        val safeStart = startLocator.charOffset.coerceIn(0, startBlock.text.text.length)
+        val safeEnd = endLocator.charOffset.coerceIn(0, endBlock.text.text.length)
+        val spineStep = 2 * (startLocator.chapter + 1)
+
+        var commonLen = 0
+        val maxCommon = minOf(startPath.size, endPath.size)
+        while (commonLen < maxCommon && startPath[commonLen] == endPath[commonLen]) {
+            commonLen++
+        }
+
+        val parentPart = buildString {
+            append("/6/").append(spineStep).append('!')
+            for (i in 0 until commonLen) append('/').append(2 * (startPath[i] + 1))
+        }
+        val startPart = buildString {
+            for (i in commonLen until startPath.size) append('/').append(2 * (startPath[i] + 1))
+            append("/1:").append(safeStart)
+        }
+        val endPart = buildString {
+            for (i in commonLen until endPath.size) append('/').append(2 * (endPath[i] + 1))
+            append("/1:").append(safeEnd)
+        }
+        return "epubcfi($parentPart,$startPart,$endPart)"
+    }
+
+    /**
+     * Resolves a web-written point or range CFI against the parsed document. Returns null when
+     * the CFI cannot be understood so the caller can fall back to fraction/section.
      */
     fun locatorFromCfi(content: BookContent, cfi: String, sectionHint: Int? = null): Locator? {
         if (content.format != BookFormat.EPUB) return null
-        val expression = cfi.trim()
+        val unwrapped = cfi.trim()
             .removePrefix("epubcfi(")
             .removeSuffix(")")
-            .substringBefore(',') // collapse ranges to their start
+        if (unwrapped.isEmpty()) return null
+
+        // Range CFIs have the form `parent,start,end` — collapse to `parent + start` so we keep
+        // the start-node path steps and character offset instead of stopping at the common ancestor.
+        val expression = if (unwrapped.contains(',')) {
+            val segments = unwrapped.split(',')
+            val parent = segments.getOrNull(0).orEmpty()
+            val startSeg = segments.getOrNull(1).orEmpty()
+            parent + startSeg
+        } else {
+            unwrapped
+        }
         if (expression.isEmpty()) return null
 
         val parts = expression.split('!')
@@ -109,6 +158,38 @@ object BookLocations {
         val cfiJson = if (cfi == null) "null" else "\"${escapeJson(cfi)}\""
         val fraction = content.fractionOf(locator).coerceIn(0.0, 1.0)
         return "{\"cfi\":$cfiJson,\"sectionIndex\":${locator.chapter},\"fraction\":$fraction}"
+    }
+
+    /**
+     * Serializes a reflowable highlight range position compatible with both Mythos Web (foliate-js
+     * reads `cfi`, `sectionIndex`, `fraction`) and Mythos Android (exact block/character offsets).
+     */
+    fun encodeHighlightPosition(
+        content: BookContent,
+        chapterIndex: Int,
+        startBlock: Int,
+        startOffset: Int,
+        endBlock: Int,
+        endOffset: Int,
+    ): String {
+        val startLocator = Locator(chapterIndex, startBlock, startOffset)
+        val endLocator = Locator(chapterIndex, endBlock, endOffset)
+        val cfi = rangeCfiFor(content, startLocator, endLocator)
+        val cfiJson = if (cfi == null) "null" else "\"${escapeJson(cfi)}\""
+        val fraction = content.fractionOf(startLocator).coerceIn(0.0, 1.0)
+        return buildString {
+            append("{\"cfi\":").append(cfiJson)
+            append(",\"sectionIndex\":").append(chapterIndex)
+            append(",\"fraction\":").append(fraction)
+            append(",\"blockIndex\":").append(startBlock)
+            append(",\"startOffset\":").append(startOffset)
+            append(",\"endOffset\":").append(if (startBlock == endBlock) endOffset else startOffset)
+            if (endBlock != startBlock) {
+                append(",\"endBlockIndex\":").append(endBlock)
+                append(",\"endCharOffset\":").append(endOffset)
+            }
+            append('}')
+        }
     }
 
     /** Human-readable chapter label shared by the progress overlay and bookmarks. */

@@ -2,6 +2,10 @@ package com.mythos.library.feature.reader
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mythos.library.core.annotations.AnnotationHelpers
+import com.mythos.library.core.annotations.AnnotationRepository
+import com.mythos.library.core.annotations.AnnotationType
+import com.mythos.library.core.annotations.HighlightColor
 import com.mythos.library.core.database.AnnotationEntity
 import com.mythos.library.core.database.BookEntity
 import com.mythos.library.core.database.BookFileEntity
@@ -9,13 +13,11 @@ import com.mythos.library.core.database.MythosDao
 import com.mythos.library.core.database.ReadingProgressEntity
 import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.logging.LogLevel
-import com.mythos.library.core.network.CreateBookmarkRequestDto
 import com.mythos.library.core.network.MythosApiService
 import com.mythos.library.core.network.ReadingProgressDto
 import com.mythos.library.core.network.SaveProgressRequestDto
 import com.mythos.library.core.network.SaveProgressResponseDto
 import com.mythos.library.core.sync.SyncManager
-import com.mythos.library.core.sync.SyncMappers
 import com.mythos.library.core.transfer.TransferManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -64,14 +66,30 @@ data class ReaderUiState(
     val continuousScroll: Boolean = false,
     val comicRtl: Boolean = false,
     val bookmarks: List<AnnotationEntity> = emptyList(),
+    val highlights: List<AnnotationEntity> = emptyList(),
+    val notes: List<AnnotationEntity> = emptyList(),
+    val isSavingAnnotation: Boolean = false,
     val statusNotice: String? = null,
     val jumpPositionJson: String? = null,
-)
+) {
+    val totalAnnotationsCount: Int
+        get() = bookmarks.size + highlights.size + notes.size
+
+    val isNearCurrentBookmark: Boolean
+        get() = bookmarks.any { bm ->
+            AnnotationHelpers.isNearBookmark(
+                bookmarkPositionJson = bm.positionJson,
+                currentPositionJson = currentPositionJson,
+                currentFraction = currentPercent / 100.0,
+            )
+        }
+}
 
 @HiltViewModel
 class ReaderViewModel @Inject constructor(
     private val dao: MythosDao,
     private val api: MythosApiService,
+    private val annotationRepository: AnnotationRepository,
     private val syncManager: SyncManager,
     val transferManager: TransferManager,
     private val json: Json,
@@ -82,10 +100,12 @@ class ReaderViewModel @Inject constructor(
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
 
     private var saveJob: Job? = null
+    private var annotationsJob: Job? = null
 
-    fun load(bookId: Long, fileId: Long) {
+    fun load(bookId: Long, fileId: Long, initialTargetPositionJson: String? = null) {
+        annotationsJob?.cancel()
         // This ViewModel is Activity-scoped and reused across reader sessions: drop the previous
-        // book's state (file, position, bookmarks) so its renderer never flashes for the new book.
+        // book's state (file, position, annotations) so its renderer never flashes for the new book.
         // Reader appearance preferences are kept.
         _uiState.update {
             ReaderUiState(
@@ -115,20 +135,44 @@ class ReaderViewModel @Inject constructor(
             logger.i("Reader", "Opened bookId=$bookId fileId=$fileId (${file.format.uppercase()})")
 
             val savedProgress = dao.getProgressForBookFormat(bookId, file.format)
-            val annotations = dao.observeAnnotationsForBook(bookId).first()
+            val startPosJson = initialTargetPositionJson?.takeIf { it.isNotBlank() } ?: savedProgress?.positionJson
+            val initialAnnotations = dao.observeAnnotationsForBook(bookId).first()
+            val (bms, hls, nts) = partitionAnnotationsForFormat(initialAnnotations, file.format)
+
             _uiState.update {
                 it.copy(
                     isLoading = false,
                     book = book,
                     file = file,
                     localFile = localFile,
-                    initialPositionJson = savedProgress?.positionJson,
-                    currentPositionJson = savedProgress?.positionJson,
+                    initialPositionJson = startPosJson,
+                    currentPositionJson = startPosJson,
                     currentPercent = savedProgress?.progressPercent ?: 0.0,
                     currentLabel = savedProgress?.locationLabel.orEmpty(),
                     baseUpdatedAt = savedProgress?.updatedAt,
-                    bookmarks = annotations.filter { a -> a.type == "bookmark" },
+                    bookmarks = bms,
+                    highlights = hls,
+                    notes = nts,
                 )
+            }
+
+            // Live-observe Room annotations for this book so edits and syncs reflect immediately.
+            annotationsJob = viewModelScope.launch {
+                dao.observeAnnotationsForBook(bookId).collect { list ->
+                    val (liveBms, liveHls, liveNts) = partitionAnnotationsForFormat(list, file.format)
+                    _uiState.update {
+                        it.copy(
+                            bookmarks = liveBms,
+                            highlights = liveHls,
+                            notes = liveNts,
+                        )
+                    }
+                }
+            }
+
+            // Refresh book annotations from server in the background when online.
+            viewModelScope.launch {
+                annotationRepository.refreshBookAnnotations(bookId)
             }
         }
     }
@@ -191,10 +235,14 @@ class ReaderViewModel @Inject constructor(
         _uiState.update { it.copy(jumpPositionJson = null) }
     }
 
-    fun jumpToBookmark(bookmark: AnnotationEntity) {
-        val pos = bookmark.positionJson ?: return
+    fun jumpToAnnotation(annotation: AnnotationEntity) {
+        if (!AnnotationHelpers.isJumpablePosition(annotation.positionJson)) return
+        val pos = annotation.positionJson ?: return
         _uiState.update { it.copy(jumpPositionJson = pos) }
     }
+
+    fun findHighlightById(highlightId: Long): AnnotationEntity? =
+        _uiState.value.highlights.firstOrNull { it.id == highlightId }
 
     fun setTheme(theme: ReaderTheme) {
         _uiState.update { it.copy(theme = theme) }
@@ -216,49 +264,252 @@ class ReaderViewModel @Inject constructor(
         _uiState.update { it.copy(statusNotice = null) }
     }
 
-    fun addBookmarkHere() {
+    fun notifyCopiedToClipboard() {
+        _uiState.update { it.copy(statusNotice = "Copied to clipboard") }
+    }
+
+    // -------------------------------------------------------------------------
+    // Bookmarks, Highlights & Notes CRUD
+    // -------------------------------------------------------------------------
+
+    fun addBookmarkHere(customLabel: String = "") {
         val state = _uiState.value
         val book = state.book ?: return
         val file = state.file ?: return
-        val posJson = state.currentPositionJson ?: return
-        val posObj = runCatching { json.decodeFromString<JsonObject>(posJson) }.onFailure { err ->
-            logger.w("Reader", "Skipping progress persist for bookId=${book.id}: invalid position JSON", err)
-        }.getOrNull() ?: return
-        val label = state.currentLabel.ifBlank { "${state.currentPercent.toInt()}%" }
+        val posJson = state.currentPositionJson
+        if (posJson.isNullOrBlank()) {
+            _uiState.update { it.copy(statusNotice = "Wait for the book to finish loading") }
+            return
+        }
+        val locLabel = state.currentLabel.ifBlank { "${state.currentPercent.toInt()}%" }
+        val finalLabel = customLabel.trim().ifEmpty { locLabel }
 
         viewModelScope.launch {
-            runCatching {
-                api.createBookmark(
-                    bookId = book.id,
-                    body = CreateBookmarkRequestDto(
-                        fileId = file.id,
-                        format = file.format,
-                        label = label,
-                        position = posObj,
-                        locationLabel = label,
-                    ),
-                )
-            }.onSuccess { resp ->
-                val created = resp.body()?.bookmark
-                if (resp.isSuccessful && created != null) {
-                    val entity = SyncMappers.toAnnotationEntity(created, "bookmark")
-                    dao.upsertAnnotations(listOf(entity))
-                    logger.i("Reader", "Saved bookmark for bookId=${book.id}: '$label'")
-                    _uiState.update {
-                        it.copy(
-                            bookmarks = listOf(entity) + it.bookmarks,
-                            statusNotice = "Bookmark saved: $label",
-                        )
-                    }
-                } else {
-                    logger.w("Reader", "Could not save bookmark for bookId=${book.id} (HTTP ${resp.code()})")
-                    _uiState.update { it.copy(statusNotice = "Could not save bookmark online.") }
+            _uiState.update { it.copy(isSavingAnnotation = true) }
+            annotationRepository.createBookmark(
+                bookId = book.id,
+                fileId = file.id,
+                format = file.format,
+                label = finalLabel,
+                positionJson = posJson,
+                locationLabel = locLabel,
+            ).onSuccess { saved ->
+                _uiState.update {
+                    it.copy(
+                        isSavingAnnotation = false,
+                        statusNotice = "Bookmarked: ${saved.label ?: finalLabel}",
+                    )
                 }
             }.onFailure { err ->
-                logger.w("Reader", "Bookmark save failed for bookId=${book.id}: ${err.localizedMessage ?: err.javaClass.simpleName}", err)
-                _uiState.update { it.copy(statusNotice = "Offline — bookmark requires connection right now.") }
+                _uiState.update {
+                    it.copy(
+                        isSavingAnnotation = false,
+                        statusNotice = err.localizedMessage ?: "Could not save bookmark",
+                    )
+                }
             }
         }
+    }
+
+    fun updateBookmark(bookmark: AnnotationEntity, label: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingAnnotation = true) }
+            annotationRepository.updateBookmark(bookmark.bookId, bookmark.id, label)
+                .onSuccess {
+                    _uiState.update { it.copy(isSavingAnnotation = false, statusNotice = "Bookmark renamed") }
+                    onDone()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSavingAnnotation = false,
+                            statusNotice = err.localizedMessage ?: "Could not rename bookmark",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun deleteBookmark(bookmark: AnnotationEntity) {
+        viewModelScope.launch {
+            annotationRepository.deleteBookmark(bookmark.bookId, bookmark.id)
+                .onSuccess {
+                    _uiState.update { it.copy(statusNotice = "Bookmark removed") }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(statusNotice = err.localizedMessage ?: "Could not delete bookmark")
+                    }
+                }
+        }
+    }
+
+    fun createHighlight(
+        selectedText: String,
+        color: HighlightColor,
+        note: String?,
+        positionJson: String?,
+        locationLabel: String?,
+        onDone: () -> Unit = {},
+    ) {
+        val state = _uiState.value
+        val book = state.book ?: return
+        val file = state.file
+        val effectivePos = positionJson?.takeIf { it.isNotBlank() } ?: state.currentPositionJson
+        val effectiveLoc = locationLabel?.takeIf { it.isNotBlank() }
+            ?: state.currentLabel.takeIf { it.isNotBlank() }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingAnnotation = true) }
+            annotationRepository.createHighlight(
+                bookId = book.id,
+                fileId = file?.id,
+                format = file?.format,
+                selectedText = selectedText,
+                color = color,
+                note = note,
+                positionJson = effectivePos,
+                locationLabel = effectiveLoc,
+            ).onSuccess {
+                _uiState.update { it.copy(isSavingAnnotation = false, statusNotice = "Highlight saved") }
+                onDone()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSavingAnnotation = false,
+                        statusNotice = err.localizedMessage ?: "Could not save highlight",
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateHighlight(
+        highlight: AnnotationEntity,
+        color: HighlightColor,
+        note: String,
+        onDone: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingAnnotation = true) }
+            annotationRepository.updateHighlight(highlight.bookId, highlight.id, color, note)
+                .onSuccess {
+                    _uiState.update { it.copy(isSavingAnnotation = false, statusNotice = "Highlight updated") }
+                    onDone()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSavingAnnotation = false,
+                            statusNotice = err.localizedMessage ?: "Could not update highlight",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun deleteHighlight(highlight: AnnotationEntity) {
+        viewModelScope.launch {
+            annotationRepository.deleteHighlight(highlight.bookId, highlight.id)
+                .onSuccess {
+                    _uiState.update { it.copy(statusNotice = "Highlight deleted") }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(statusNotice = err.localizedMessage ?: "Could not delete highlight")
+                    }
+                }
+        }
+    }
+
+    fun createNote(title: String?, body: String, onDone: () -> Unit = {}) {
+        val state = _uiState.value
+        val book = state.book ?: return
+        val file = state.file
+        val locLabel = state.currentLabel.takeIf { it.isNotBlank() }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingAnnotation = true) }
+            annotationRepository.createNote(
+                bookId = book.id,
+                fileId = file?.id,
+                format = file?.format,
+                title = title,
+                body = body,
+                positionJson = state.currentPositionJson,
+                locationLabel = locLabel,
+            ).onSuccess {
+                _uiState.update { it.copy(isSavingAnnotation = false, statusNotice = "Note saved") }
+                onDone()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSavingAnnotation = false,
+                        statusNotice = err.localizedMessage ?: "Could not save note",
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateNote(
+        note: AnnotationEntity,
+        title: String,
+        body: String,
+        onDone: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingAnnotation = true) }
+            annotationRepository.updateNote(note.bookId, note.id, title, body)
+                .onSuccess {
+                    _uiState.update { it.copy(isSavingAnnotation = false, statusNotice = "Note updated") }
+                    onDone()
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSavingAnnotation = false,
+                            statusNotice = err.localizedMessage ?: "Could not update note",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun deleteNote(note: AnnotationEntity) {
+        viewModelScope.launch {
+            annotationRepository.deleteNote(note.bookId, note.id)
+                .onSuccess {
+                    _uiState.update { it.copy(statusNotice = "Note deleted") }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(statusNotice = err.localizedMessage ?: "Could not delete note")
+                    }
+                }
+        }
+    }
+
+    fun deleteAnnotation(annotation: AnnotationEntity) {
+        when (annotation.type) {
+            AnnotationType.BOOKMARK -> deleteBookmark(annotation)
+            AnnotationType.HIGHLIGHT -> deleteHighlight(annotation)
+            AnnotationType.NOTE -> deleteNote(annotation)
+        }
+    }
+
+    private fun partitionAnnotationsForFormat(
+        all: List<AnnotationEntity>,
+        format: String,
+    ): Triple<List<AnnotationEntity>, List<AnnotationEntity>, List<AnnotationEntity>> {
+        val matchingFormat = all.filter { ann ->
+            ann.format == null || ann.format.equals(format, ignoreCase = true)
+        }
+        return Triple(
+            matchingFormat.filter { it.type == AnnotationType.BOOKMARK },
+            matchingFormat.filter { it.type == AnnotationType.HIGHLIGHT },
+            matchingFormat.filter { it.type == AnnotationType.NOTE },
+        )
     }
 
     private suspend fun persistProgress(force: Boolean) {

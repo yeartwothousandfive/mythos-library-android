@@ -84,10 +84,11 @@ data class ReadingProgressEntity(
 
 @Entity(
     tableName = "annotations",
+    primaryKeys = ["type", "id"],
     indices = [Index(value = ["bookId"]), Index(value = ["type"])],
 )
 data class AnnotationEntity(
-    @PrimaryKey val id: Long,
+    val id: Long,
     val bookId: Long,
     val bookFileId: Long? = null,
     val type: String, // bookmark | highlight | note
