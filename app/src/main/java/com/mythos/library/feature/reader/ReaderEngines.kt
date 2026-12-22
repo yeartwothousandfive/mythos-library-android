@@ -79,6 +79,16 @@ object ReaderHelpers {
     private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif")
     internal val PARAGRAPH_SPLIT_REGEX = Regex("\n{2,}")
 
+    /**
+     * Vertical gap between paragraphs as a fraction of the body font size. Body line height is
+     * ~1.55-1.65x the font size (≈0.6em of leading), so a fixed small gap made paragraph breaks
+     * indistinguishable from line breaks. ~0.9em reads as a clear blank line at every text size.
+     */
+    private const val PARAGRAPH_SPACING_EM = 0.9f
+
+    /** Paragraph gap in sp for the given body [fontSizeSp]; scales with the user's text size. */
+    fun paragraphSpacingSp(fontSizeSp: Int): Float = fontSizeSp.coerceAtLeast(1) * PARAGRAPH_SPACING_EM
+
     fun isComicImageEntry(name: String): Boolean {
         if (name.endsWith("/") || name.startsWith("__MACOSX/") || name.contains("/._")) return false
         val ext = name.substringAfterLast('.', "").lowercase()
@@ -634,6 +644,9 @@ fun TxtBookReaderView(
             },
     ) {
         val viewportHeightPx = with(LocalDensity.current) { maxHeight.toPx() }
+        val paragraphSpacing = with(LocalDensity.current) {
+            ReaderHelpers.paragraphSpacingSp(fontSizeSp).sp.toDp()
+        }
         CompositionLocalProvider(
             LocalTextToolbar provides selectionHost.toolbar,
             LocalClipboardManager provides selectionHost.clipboard,
@@ -643,7 +656,7 @@ fun TxtBookReaderView(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 72.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(paragraphSpacing),
                 ) {
                     itemsIndexed(paragraphs) { idx, para ->
                         val paraSpans = highlightsByPara[idx].orEmpty()

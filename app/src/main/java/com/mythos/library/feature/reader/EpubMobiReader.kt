@@ -381,6 +381,8 @@ private sealed interface PageItem {
 private data class ReaderPage(
     val startLocator: Locator,
     val items: List<PageItem>,
+    /** Gap between items, in px, exactly as measured by [paginateChapter] so rendering matches pagination. */
+    val paragraphSpacingPx: Float,
 )
 
 private sealed interface WindowPage {
@@ -432,7 +434,6 @@ private data class BlockStyleKey(
 private const val PAGE_HORIZONTAL_PADDING_DP = 22
 private const val PAGE_TOP_PADDING_DP = 64
 private const val PAGE_BOTTOM_PADDING_DP = 56
-private const val PARAGRAPH_SPACING_DP = 10
 private const val RULE_HEIGHT_DP = 24
 private const val INDENT_STEP_DP = 14
 private const val MAX_IMAGE_DIMENSION_PX = 1600
@@ -532,7 +533,7 @@ private class PageAccumulator(
 
     fun build(): ReaderPage? {
         val start = startLocator ?: return null
-        return ReaderPage(start, items.toList())
+        return ReaderPage(start, items.toList(), paragraphSpacingPx)
     }
 }
 
@@ -546,7 +547,7 @@ private suspend fun paginateChapter(
     density: Density,
 ): List<ReaderPage> {
     if (widthPx <= 0 || heightPx <= 0 || blocks.isEmpty()) return emptyList()
-    val paragraphSpacingPx = with(density) { PARAGRAPH_SPACING_DP.dp.toPx() }
+    val paragraphSpacingPx = with(density) { ReaderHelpers.paragraphSpacingSp(fontSizeSp).sp.toPx() }
     val ruleHeightPx = with(density) { RULE_HEIGHT_DP.dp.toPx() }
     val indentStepPx = with(density) { INDENT_STEP_DP.dp.toPx() }
     val styleCache = HashMap<BlockStyleKey, TextStyle>()
@@ -1140,9 +1141,10 @@ private fun PaginatedPageContent(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
+            val paragraphSpacing = with(LocalDensity.current) { page.paragraphSpacingPx.toDp() }
             Column(
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(PARAGRAPH_SPACING_DP.dp),
+                verticalArrangement = Arrangement.spacedBy(paragraphSpacing),
             ) {
                 for (item in page.items) {
                     PageItemView(
@@ -1498,6 +1500,9 @@ private fun ContinuousScrollBookReader(
                     },
             ) {
                 val viewportHeightPx = with(LocalDensity.current) { maxHeight.toPx() }
+                val paragraphSpacing = with(LocalDensity.current) {
+                    ReaderHelpers.paragraphSpacingSp(fontSizeSp).sp.toDp()
+                }
                 CompositionLocalProvider(
                     LocalTextSelectionColors provides selectionColors,
                     LocalTextToolbar provides selectionHost.toolbar,
@@ -1513,7 +1518,7 @@ private fun ContinuousScrollBookReader(
                                 top = PAGE_TOP_PADDING_DP.dp,
                                 bottom = PAGE_BOTTOM_PADDING_DP.dp,
                             ),
-                            verticalArrangement = Arrangement.spacedBy(PARAGRAPH_SPACING_DP.dp),
+                            verticalArrangement = Arrangement.spacedBy(paragraphSpacing),
                         ) {
                             itemsIndexed(
                                 items = loadedEntries,

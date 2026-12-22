@@ -52,4 +52,22 @@ class ReaderHelpersTest {
             sorted,
         )
     }
+
+    @Test
+    fun paragraphSpacingScalesWithFontSizeAndExceedsLineLeading() {
+        val small = ReaderHelpers.paragraphSpacingSp(13)
+        val default = ReaderHelpers.paragraphSpacingSp(18)
+        val large = ReaderHelpers.paragraphSpacingSp(30)
+        assertTrue(small < default && default < large)
+        // Must clearly exceed the inter-line leading (~0.55-0.65em) so paragraph breaks are visible.
+        for (size in 13..30) {
+            assertTrue(ReaderHelpers.paragraphSpacingSp(size) > size * 0.65f)
+        }
+    }
+
+    @Test
+    fun paragraphSpacingIsPositiveForDegenerateFontSize() {
+        assertTrue(ReaderHelpers.paragraphSpacingSp(0) > 0f)
+        assertTrue(ReaderHelpers.paragraphSpacingSp(-5) > 0f)
+    }
 }
