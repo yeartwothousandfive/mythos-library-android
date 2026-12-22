@@ -82,9 +82,10 @@ object ReaderHelpers {
     /**
      * Vertical gap between paragraphs as a fraction of the body font size. Body line height is
      * ~1.55-1.65x the font size (≈0.6em of leading), so a fixed small gap made paragraph breaks
-     * indistinguishable from line breaks. ~0.9em reads as a clear blank line at every text size.
+     * indistinguishable from line breaks. 2.7em gives a generous, unmistakable gap at every text
+     * size (user-tuned on 2026-12-23: 3x the initial 0.9em).
      */
-    private const val PARAGRAPH_SPACING_EM = 0.9f
+    private const val PARAGRAPH_SPACING_EM = 2.7f
 
     /** Paragraph gap in sp for the given body [fontSizeSp]; scales with the user's text size. */
     fun paragraphSpacingSp(fontSizeSp: Int): Float = fontSizeSp.coerceAtLeast(1) * PARAGRAPH_SPACING_EM
