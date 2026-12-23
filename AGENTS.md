@@ -41,7 +41,7 @@ Tests live in `app/src/test/java/com/mythos/library/` mirroring the package layo
 
 ```bash
 # Android SDK is required; point local.properties at it (see local.properties.example)
-./gradlew lintDebug testDebugUnitTest assembleDebug   # CI gate
+./gradlew ktlintCheck lintDebug testDebugUnitTest assembleDebug   # CI gate
 ./gradlew testReleaseUnitTest assembleRelease          # minification/signing changes
 ./gradlew testDebugUnitTest --tests 'com.mythos.library.SyncManagerTest'
 -PtargetAbis=arm64-v8a                                 # build one ABI split locally

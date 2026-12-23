@@ -70,7 +70,7 @@ Requirements: **JDK 17**, Android **SDK platform 35** + **build-tools 35.0.0**, 
 ```bash
 cp local.properties.example local.properties   # then set sdk.dir=/path/to/Android/Sdk
 ./gradlew assembleDebug                        # app/build/outputs/apk/debug/
-./gradlew lintDebug testDebugUnitTest           # CI quality gate
+./gradlew ktlintCheck lintDebug testDebugUnitTest   # CI quality gate
 ```
 
 To build a signed release APK, export the same four signing variables the release workflow uses (`ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) and run `./gradlew assembleRelease`. Without them the release build is unsigned.
