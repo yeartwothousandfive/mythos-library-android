@@ -282,9 +282,11 @@ class MobiEpubEdgeCaseTest {
         record.putU32(12, 1)
         record.putU16(16, 4) // entry 0 offset
         record.putU16(18, 8) // entry 1 offset
-        record.putU16(20, 1)
+        // The 0x8000 bit marks an entry as already decompressed, so the parser
+        // does not recursively HUFF-decode the plain HTML payload.
+        record.putU16(20, 0x8001)
         record[22] = 'A'.code.toByte()
-        record.putU16(24, htmlBytes.size)
+        record.putU16(24, htmlBytes.size or 0x8000)
         htmlBytes.copyInto(record, 26)
         return record
     }
@@ -313,6 +315,7 @@ class MobiEpubEdgeCaseTest {
     }
 
     private fun skelEntryRecord(markupLength: Int): ByteArray {
+        val entryOffset = 32
         val idxtOffset = 96
         val record = ByteArray(idxtOffset + 4 + 2)
         "INDX".toByteArray(ASCII).copyInto(record, 0)
@@ -327,10 +330,10 @@ class MobiEpubEdgeCaseTest {
             addAll(varLen(0).toList()) // skeleton offset
             addAll(varLen(markupLength).toList()) // skeleton length
         }.toByteArray()
-        entry.copyInto(record, 16)
+        entry.copyInto(record, entryOffset)
 
         "IDXT".toByteArray(ASCII).copyInto(record, idxtOffset)
-        record.putU16(idxtOffset + 4, 16)
+        record.putU16(idxtOffset + 4, entryOffset)
         return record
     }
 
