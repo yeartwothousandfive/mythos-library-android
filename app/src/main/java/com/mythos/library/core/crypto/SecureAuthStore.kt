@@ -10,7 +10,11 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.logging.LogRedactor
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -35,8 +39,8 @@ data class AuthSession(
 
 @Singleton
 class SecureAuthStore @Inject constructor(
-    @ApplicationContext private val context: Context,
-    private val crypto: KeystoreCrypto,
+    private val dataStore: DataStore<Preferences>,
+    private val crypto: StringCipher,
     private val logger: AppLogger,
 ) {
     private val decryptLock = Any()
@@ -75,7 +79,7 @@ class SecureAuthStore @Inject constructor(
         cachedBearerToken
     }
 
-    val sessionFlow: Flow<AuthSession> = context.authDataStore.data.map { prefs ->
+    val sessionFlow: Flow<AuthSession> = dataStore.data.map { prefs ->
         val decryptedUrl = decryptCachedUrl(prefs[KEY_SERVER_URL_ENC])
         val decryptedToken = decryptCachedToken(prefs[KEY_TOKEN_ENC])
         AuthSession(
@@ -103,7 +107,7 @@ class SecureAuthStore @Inject constructor(
             cachedServerUrl = normalized
             lastUrlCiphertext = encrypted
         }
-        context.authDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[KEY_SERVER_URL_ENC] = encrypted
         }
         logger.i("Auth", "Saved server URL ${LogRedactor.formatHostOnly(normalized)}")
@@ -127,7 +131,7 @@ class SecureAuthStore @Inject constructor(
             cachedBearerToken = bearerToken
             lastTokenCiphertext = encryptedToken
         }
-        context.authDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[KEY_SERVER_URL_ENC] = encryptedUrl
             prefs[KEY_TOKEN_ENC] = encryptedToken
             prefs[KEY_TOKEN_ID] = tokenId
@@ -138,13 +142,13 @@ class SecureAuthStore @Inject constructor(
     }
 
     suspend fun updateLastSyncUtc(utcIso: String) {
-        context.authDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[KEY_LAST_SYNC_UTC] = utcIso
         }
     }
 
     suspend fun setDynamicColorEnabled(enabled: Boolean) {
-        context.authDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[KEY_DYNAMIC_COLOR] = enabled
         }
     }
@@ -154,7 +158,7 @@ class SecureAuthStore @Inject constructor(
             cachedBearerToken = ""
             lastTokenCiphertext = null
         }
-        context.authDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs.remove(KEY_TOKEN_ENC)
             prefs.remove(KEY_TOKEN_ID)
             prefs.remove(KEY_EXPIRES_AT)
@@ -203,4 +207,15 @@ class SecureAuthStore @Inject constructor(
             return "$scheme://$host$portPart$cleanPath"
         }
     }
+}
+
+/** Provides the on-disk DataStore that [SecureAuthStore] reads and writes. */
+@Module
+@InstallIn(SingletonComponent::class)
+object AuthStoreModule {
+
+    @Provides
+    @Singleton
+    fun provideAuthDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
+        context.authDataStore
 }
