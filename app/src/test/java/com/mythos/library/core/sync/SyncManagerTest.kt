@@ -1,0 +1,329 @@
+package com.mythos.library.core.sync
+
+import android.app.Application
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.mythos.library.core.crypto.SecureAuthStore
+import com.mythos.library.core.database.AnnotationEntity
+import com.mythos.library.core.database.BookEntity
+import com.mythos.library.core.database.MythosDao
+import com.mythos.library.core.database.MythosDatabase
+import com.mythos.library.core.database.ReadingProgressEntity
+import com.mythos.library.core.database.SyncOutboxEntity
+import com.mythos.library.core.logging.AppLogger
+import com.mythos.library.core.network.MythosApiInterceptor
+import com.mythos.library.core.network.MythosApiService
+import com.mythos.library.core.network.SaveProgressRequestDto
+import com.mythos.library.core.network.ServerStatusTracker
+import com.mythos.library.testing.FakeStringCipher
+import com.mythos.library.testing.testDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import java.util.concurrent.TimeUnit
+
+/**
+ * Characterization tests for [SyncManager] pull-merge and outbox-drain behavior.
+ *
+ * Uses the real Room database, real DataStore-backed [SecureAuthStore] and the real
+ * Retrofit/MythosApiInterceptor stack against MockWebServer.
+ */
+@RunWith(AndroidJUnit4::class)
+@Config(application = Application::class)
+class SyncManagerTest {
+
+    private lateinit var context: Context
+    private lateinit var scope: CoroutineScope
+    private lateinit var server: MockWebServer
+    private lateinit var db: MythosDatabase
+    private lateinit var dao: MythosDao
+    private lateinit var authStore: SecureAuthStore
+    private lateinit var syncManager: SyncManager
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        explicitNulls = false
+        encodeDefaults = true
+        coerceInputValues = true
+    }
+
+    @Before
+    fun setUp() = runBlocking {
+        context = ApplicationProvider.getApplicationContext()
+        server = MockWebServer().apply { start() }
+        scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        db = Room.inMemoryDatabaseBuilder(context, MythosDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        dao = db.mythosDao()
+        authStore = SecureAuthStore(testDataStore(context, scope), FakeStringCipher(), AppLogger(context))
+        authStore.saveCredentials(
+            serverUrl = server.url("/").toString(),
+            bearerToken = "mythos_m1_testtoken",
+            tokenId = 1L,
+            deviceName = "test",
+            expiresAt = "2027-01-01 00:00:00",
+        )
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(
+                MythosApiInterceptor(
+                    serverUrlProvider = { authStore.snapshotServerUrl() },
+                    bearerTokenProvider = { authStore.snapshotBearerToken() },
+                    userAgent = "MythosAndroid/test",
+                    statusTracker = ServerStatusTracker(),
+                ),
+            )
+            .build()
+        val api = Retrofit.Builder()
+            .baseUrl(MythosApiInterceptor.PLACEHOLDER_BASE_URL)
+            .client(client)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(MythosApiService::class.java)
+
+        syncManager = SyncManager(context, api, db, dao, authStore, json, AppLogger(context))
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+        server.shutdown()
+        runBlocking { scope.coroutineContext[Job]?.cancelAndJoin() }
+    }
+
+    // ---- Pull / merge ----
+
+    @Test
+    fun syncDeletesBooksMissingFromExistingBookIds() = runBlocking {
+        dao.upsertBooks(listOf(book(1), book(2)))
+        enqueueJson(syncJson(existingIds = "[1]"))
+
+        assertTrue(syncManager.syncNow().isSuccess)
+
+        assertEquals(listOf(1L), dao.observeAllBooks().first().map { it.id })
+    }
+
+    @Test
+    fun syncClearsLibraryWhenServerReportsNoBooks() = runBlocking {
+        dao.upsertBooks(listOf(book(1), book(2)))
+        enqueueJson(syncJson(existingIds = "[]"))
+
+        assertTrue(syncManager.syncNow().isSuccess)
+
+        assertTrue(dao.observeAllBooks().first().isEmpty())
+    }
+
+    @Test
+    fun syncWithoutExistingBookIdsFieldCurrentlyWipesLibrary() = runBlocking {
+        // Characterization of today's behavior: an absent field equals an empty list, so a
+        // partial payload clears everything. Phase 2 (COR-02) flips this to skip destruction.
+        dao.upsertBooks(listOf(book(1)))
+        dao.upsertAnnotations(listOf(annotation(1, "bookmark")))
+        enqueueJson("""{"ok": true, "books": []}""")
+
+        assertTrue(syncManager.syncNow().isSuccess)
+
+        assertTrue(dao.observeAllBooks().first().isEmpty())
+        assertTrue("full_sync defaults to true when absent", dao.observeAllAnnotations().first().isEmpty())
+    }
+
+    @Test
+    fun fullSyncClearsAnnotationsBeforeUpserting() = runBlocking {
+        dao.upsertBooks(listOf(book(1)))
+        dao.upsertAnnotations(listOf(annotation(9, "bookmark")))
+        enqueueJson(
+            syncJson(
+                existingIds = "[1]",
+                fullSync = true,
+                annotationsJson = """{"bookmarks":[],"highlights":[{"id":9,"book_id":1,"type":"highlight","selected_text":"hi"}],"notes":[]}""",
+            ),
+        )
+
+        assertTrue(syncManager.syncNow().isSuccess)
+
+        val annotations = dao.observeAllAnnotations().first()
+        assertEquals(1, annotations.size)
+        assertEquals("highlight", annotations[0].type)
+        assertEquals("hi", annotations[0].selectedText)
+    }
+
+    @Test
+    fun incrementalSyncKeepsLocalAnnotationsAndUpsertsNewOnes() = runBlocking {
+        dao.upsertBooks(listOf(book(1)))
+        dao.upsertAnnotations(listOf(annotation(9, "bookmark")))
+        enqueueJson(
+            syncJson(
+                existingIds = "[1]",
+                fullSync = false,
+                annotationsJson = """{"bookmarks":[],"highlights":[],"notes":[{"id":10,"book_id":1,"type":"note","body":"n"}]}""",
+            ),
+        )
+
+        assertTrue(syncManager.syncNow().isSuccess)
+
+        assertEquals(
+            setOf("bookmark" to 9L, "note" to 10L),
+            dao.observeAllAnnotations().first().map { it.type to it.id }.toSet(),
+        )
+    }
+
+    @Test
+    fun staleServerSnapshotOverwritesNewerLocalProgressToday() = runBlocking {
+        // Characterization of the Phase 1 (COR-01) bug: the REPLACE book upsert cascades the
+        // progress row away before the timestamp comparison runs, so the stale snapshot wins.
+        dao.upsertBooks(listOf(book(42)))
+        dao.upsertReadingProgress(listOf(progress(42, "2026-12-20 11:16:39", """{"chapter":9}""")))
+        enqueueJson(
+            syncJson(
+                existingIds = "[42]",
+                booksJson = "[${bookWithProgressJson(42, "2026-12-20 11:16:35")}]",
+            ),
+        )
+
+        assertTrue(syncManager.syncNow().isSuccess)
+
+        val after = dao.getProgressForBookFormat(42, "EPUB")!!
+        assertEquals("2026-12-20 11:16:35", after.updatedAt)
+        assertEquals("""{"chapter":2}""", after.positionJson)
+    }
+
+    // ---- Outbox drain ----
+
+    @Test
+    fun progressMutationSuccessDeletesRowAndWritesServerTimestamp() = runBlocking {
+        dao.upsertBooks(listOf(book(1)))
+        dao.upsertReadingProgress(listOf(progress(1, "2026-12-20 11:16:35")))
+        dao.enqueueMutation(outbox(SyncManager.MUTATION_PROGRESS, 1L, progressPayload()))
+        enqueueJson("""{"ok": true, "updated_at": "2026-12-23 20:00:00"}""")
+
+        assertTrue(syncManager.drainOutbox())
+
+        val request = server.takeRequest(2, TimeUnit.SECONDS)!!
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/books/1/progress", request.path)
+        assertTrue(dao.listPendingMutations().isEmpty())
+        assertEquals("2026-12-23 20:00:00", dao.getProgressForBookFormat(1, "EPUB")!!.updatedAt)
+    }
+
+    @Test
+    fun progressConflictDropsMutation() = runBlocking {
+        dao.enqueueMutation(outbox(SyncManager.MUTATION_PROGRESS, 1L, progressPayload()))
+        enqueueJson("""{"ok": false, "conflict": true, "error": "conflict"}""", code = 409)
+
+        assertTrue(syncManager.drainOutbox())
+
+        assertTrue(dao.listPendingMutations().isEmpty())
+    }
+
+    @Test
+    fun bookDeleteDropsMutationOn404() = runBlocking {
+        dao.enqueueMutation(outbox(SyncManager.MUTATION_BOOK_DELETE, 1L, "{}"))
+        enqueueJson("""{"ok": false}""", code = 404)
+
+        assertTrue(syncManager.drainOutbox())
+
+        assertTrue(dao.listPendingMutations().isEmpty())
+    }
+
+    @Test
+    fun unknownMutationTypeIsDroppedWithoutNetwork() = runBlocking {
+        dao.enqueueMutation(outbox("FUTURE_MUTATION", 5L, "{}"))
+
+        assertTrue(syncManager.drainOutbox())
+
+        assertTrue(dao.listPendingMutations().isEmpty())
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun failedMutationStaysQueuedAndDrainReportsFailure() = runBlocking {
+        dao.enqueueMutation(outbox(SyncManager.MUTATION_STATUS, 1L, """{"status":"reading"}"""))
+        enqueueJson("""{"ok": false}""", code = 500)
+
+        assertFalse(syncManager.drainOutbox())
+
+        assertEquals(1, dao.listPendingMutations().size)
+    }
+
+    @Test
+    fun malformedMutationPayloadStaysQueued() = runBlocking {
+        dao.enqueueMutation(outbox(SyncManager.MUTATION_PROGRESS, 1L, "not-json"))
+
+        assertFalse(syncManager.drainOutbox())
+
+        assertEquals(1, dao.listPendingMutations().size)
+    }
+
+    // ---- Helpers ----
+
+    private fun book(id: Long, title: String = "Book $id") = BookEntity(id = id, title = title)
+
+    private fun progress(bookId: Long, updatedAt: String, position: String = """{"chapter":1}""") =
+        ReadingProgressEntity(
+            bookId = bookId,
+            format = "EPUB",
+            positionJson = position,
+            updatedAt = updatedAt,
+        )
+
+    private fun annotation(id: Long, type: String, bookId: Long = 1L) =
+        AnnotationEntity(id = id, bookId = bookId, type = type)
+
+    private fun outbox(type: String, entityId: Long, payload: String) =
+        SyncOutboxEntity(mutationType = type, entityId = entityId, payloadJson = payload)
+
+    private fun progressPayload(): String = Json.encodeToString(
+        SaveProgressRequestDto.serializer(),
+        SaveProgressRequestDto(format = "EPUB", position = buildJsonObject { put("chapter", 1) }),
+    )
+
+    private fun bookWithProgressJson(id: Long, updatedAt: String, percent: Double = 10.0) = """
+        {"id": $id, "title": "Dune", "progress_by_format": {"EPUB": {"format": "EPUB",
+        "position": {"chapter": 2}, "updated_at": "$updatedAt", "progress_percent": $percent}}}
+    """.trimIndent()
+
+    private fun syncJson(
+        existingIds: String,
+        fullSync: Boolean = false,
+        booksJson: String = "[]",
+        annotationsJson: String = """{"bookmarks":[],"highlights":[],"notes":[]}""",
+    ) = """
+        {"ok": true, "full_sync": $fullSync, "server_time_utc": "2026-12-23 21:00:00",
+        "existing_book_ids": $existingIds, "books": $booksJson, "annotations": $annotationsJson,
+        "storage": {"used_bytes": 100, "quota_bytes": 1000}}
+    """.trimIndent()
+
+    private fun enqueueJson(body: String, code: Int = 200) {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(code)
+                .setHeader("Content-Type", "application/json")
+                .setBody(body),
+        )
+    }
+}
