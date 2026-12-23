@@ -1,0 +1,11 @@
+# Keeps the pinned Gradle catalog (gradle/libs.versions.toml) up to date.
+# Versions stay pinned: Dependabot only opens PRs, nothing upgrades automatically.
+version: 2
+updates:
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
