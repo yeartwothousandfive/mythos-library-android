@@ -453,22 +453,12 @@ class DownloadBookWorker @AssistedInject constructor(
                     }
                 }
 
-                if (bytesReadTotal <= 0L) {
-                    throw IllegalStateException("Downloaded file was empty")
-                }
-
                 val actualSha = digest.digest().toHexString()
-                val effectiveExpected = source.sha256.lowercase().ifBlank { expectedSha }
-                if (effectiveExpected.length == 64 && actualSha != effectiveExpected) {
-                    throw IllegalStateException(
-                        "Downloaded file failed SHA-256 integrity verification (expected=${effectiveExpected.take(12)}…, actual=${actualSha.take(12)}…)",
-                    )
+                val effectiveExpected = source.sha256.ifBlank { expectedSha }
+                DownloadIntegrity.verify(bytesReadTotal, effectiveExpected, actualSha)?.let { failure ->
+                    throw IllegalStateException(failure)
                 }
-
-                if (targetFile.exists()) targetFile.delete()
-                if (!partFile.renameTo(targetFile)) {
-                    throw IllegalStateException("Unable to finalize downloaded file")
-                }
+                DownloadIntegrity.moveIntoPlace(partFile, targetFile)
 
                 dao.upsertDownload(
                     DownloadEntity(
