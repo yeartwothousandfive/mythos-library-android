@@ -39,7 +39,7 @@ evidence, effort (S/M/L), and the test that proves it.
 
 | Phase | Theme | Runtime risk | Depends on | Status |
 |-------|-------|--------------|------------|--------|
-| 0 | Verification baseline, docs & hygiene | None (tests/docs only) | — | In progress |
+| 0 | Verification baseline, docs & hygiene | None (tests/docs only) | — | Done |
 | 1 | Sync data-integrity guards | Low (prevents data loss) | 0 | Not started |
 | 2 | Sync protocol hardening & outbox coalescing | Medium (needs server contract check) | 0, 1 | Not started |
 | 3 | Transfer & parser crash/data-loss fixes | Low (local only) | 0 | Not started |
@@ -65,7 +65,7 @@ dependencies. The only build-affecting change is DEBT-03; confirm a release buil
       Keystore crypto, Room and WorkManager code can be exercised. Evidence: `app/build.gradle.kts:41,181-184`;
       no `androidTest` dir; `KeystoreCrypto.kt:27-51` and `SecureAuthStore.kt:52-96` untested. Effort M.
       Test: KeystoreCrypto round-trip/tamper/IV-uniqueness; SecureAuthStore save/clear/key-invalidation.
-- [ ] **DEP-02** Commit the exported Room schema JSON (reconstruct v1 if needed) and write a 1→2
+- [x] **DEP-02** Commit the exported Room schema JSON (reconstruct v1 if needed) and write a 1→2
       migration test that preserves colliding bookmark/highlight/note IDs. Evidence:
       `MythosDatabase.kt:28-29,40-81`, `app/build.gradle.kts:130-133`; no `app/schemas`. Effort S.
 - [x] **TEST-02** Characterization tests for SyncManager merge + outbox drain. Evidence:
