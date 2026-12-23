@@ -7,6 +7,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+    alias(libs.plugins.ktlint)
 }
 
 val appVersionName = providers.environmentVariable("APP_VERSION_NAME").orElse("0.1.0-dev").get()
@@ -137,6 +138,12 @@ android {
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
     arg("room.incremental", "true")
+}
+
+ktlint {
+    version.set("1.5.0")
+    // Existing debt is baselined (config/ktlint/baseline.xml); only new violations fail.
+    baseline.set(rootProject.file("config/ktlint/baseline.xml"))
 }
 
 dependencies {

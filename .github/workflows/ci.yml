@@ -38,7 +38,7 @@ jobs:
         env:
           APP_VERSION_NAME: "0.1.0-ci.${{ github.run_number }}"
           APP_VERSION_CODE: "${{ github.run_number }}"
-        run: ./gradlew lintDebug testDebugUnitTest assembleDebug -PtargetAbis=arm64-v8a --stacktrace
+        run: ./gradlew ktlintCheck lintDebug testDebugUnitTest assembleDebug -PtargetAbis=arm64-v8a --stacktrace
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
@@ -47,6 +47,14 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 30
           if-no-files-found: error
+
+      - name: Upload Room schemas
+        uses: actions/upload-artifact@v4
+        with:
+          name: room-schemas-${{ github.sha }}
+          path: app/schemas/**
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Upload Lint & Test Reports on Failure
         if: failure()

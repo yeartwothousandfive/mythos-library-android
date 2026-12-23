@@ -61,23 +61,23 @@ dependencies. The only build-affecting change is DEBT-03; confirm a release buil
 
 ### Tasks
 
-- [ ] **TEST-01** Add an Android-bound test layer (Robolectric + androidx.test + room-testing) so
+- [x] **TEST-01** Add an Android-bound test layer (Robolectric + androidx.test + room-testing) so
       Keystore crypto, Room and WorkManager code can be exercised. Evidence: `app/build.gradle.kts:41,181-184`;
       no `androidTest` dir; `KeystoreCrypto.kt:27-51` and `SecureAuthStore.kt:52-96` untested. Effort M.
       Test: KeystoreCrypto round-trip/tamper/IV-uniqueness; SecureAuthStore save/clear/key-invalidation.
 - [ ] **DEP-02** Commit the exported Room schema JSON (reconstruct v1 if needed) and write a 1→2
       migration test that preserves colliding bookmark/highlight/note IDs. Evidence:
       `MythosDatabase.kt:28-29,40-81`, `app/build.gradle.kts:130-133`; no `app/schemas`. Effort S.
-- [ ] **TEST-02** Characterization tests for SyncManager merge + outbox drain. Evidence:
+- [x] **TEST-02** Characterization tests for SyncManager merge + outbox drain. Evidence:
       `SyncManager.kt:101-193,219-296`. Effort M. Cover: empty `existingBookIds`, `fullSync`,
       stale-progress arbitration, 409 progress drop, unknown mutation drop, failed mutation stays queued.
-- [ ] **TEST-04** Transfer integrity tests (checksum mismatch, truncated file, missing file, atomic rename).
+- [x] **TEST-04** Transfer integrity tests (checksum mismatch, truncated file, missing file, atomic rename).
       Evidence: `TransferWorkers.kt:341-471,532`. Effort M. Extract the verification/rename logic into a
       pure function if needed.
-- [ ] **TEST-03** MOBI/EPUB edge-case fixtures: PalmDOC, HUFF/CDIC, KF8/combo, truncated records, broken OPF.
+- [x] **TEST-03** MOBI/EPUB edge-case fixtures: PalmDOC, HUFF/CDIC, KF8/combo, truncated records, broken OPF.
       Evidence: `MobiParser.kt:87,198-231,304-352,622-713`; only an uncompressed MOBI6 fixture exists
       (`NativeReaderEngineTest.kt:346-377`). Effort M.
-- [ ] **TEST-05** AnnotationRepository CRUD/error tests with MockWebServer + in-memory Room. Evidence:
+- [x] **TEST-05** AnnotationRepository CRUD/error tests with MockWebServer + in-memory Room. Evidence:
       `AnnotationRepository.kt:37-53,272-309`. Effort S-M.
 - [x] **TEST-06** Replace wall-clock assertions in interceptor tests with attempt-count/cancellation
       assertions (inject a virtual clock). Evidence: `ApiClientInterceptorTest.kt:173-184,222-233`. Effort S.
@@ -86,14 +86,15 @@ dependencies. The only build-affecting change is DEBT-03; confirm a release buil
 - [x] **DX-02** Document building from source (JDK 17, SDK 35, `local.properties`, debug command,
       release-signing env vars) and add `local.properties.example`. Evidence: `README.md:60-64`,
       `CONTRIBUTING.md:16-20`, `app/build.gradle.kts:12-28`. Effort S.
-- [ ] **DX-03** Add ktlint (pinned in the catalog) and a CI `ktlintCheck` step; the rules already exist in
+- [x] **DX-03** Add ktlint (pinned in the catalog) and a CI `ktlintCheck` step; the rules already exist in
       `.editorconfig:14-16` but nothing enforces them. Effort S.
 - [x] **DEP-01** Make dependency drift visible (enable the disabled lint checks or add Renovate/Dependabot for
       Gradle). Evidence: `app/build.gradle.kts:126`, `libs.versions.toml:2-22`. Effort S for visibility.
 - [x] **DOCS-01** Write `docs/sync-protocol.md`: payload fields, merge/clear rules, 409 handling, outbox
       lifecycle, timestamp formats. Evidence: `SyncManager.kt:108-166`, `CONTRIBUTING.md:13`. Effort S-M.
-- [ ] **DEBT-03** Remove unused declared dependencies: `androidx.navigation.compose`,
-      `com.google.android.material`, `androidx.compose.ui.tooling.preview` (zero imports).
+- [x] **DEBT-03** Remove unused declared dependencies: `androidx.navigation.compose` and
+      `androidx.compose.ui.tooling.preview` (zero imports). `com.google.android.material` stays:
+      `themes.xml` inherits `Theme.Material3.DayNight.NoActionBar` from it.
       Evidence: `app/build.gradle.kts:142,150,155`. Effort S. Verify with a release build.
 
 ### Exit criteria
