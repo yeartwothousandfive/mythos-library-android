@@ -11,22 +11,30 @@ plugins {
 }
 
 val appVersionName = providers.environmentVariable("APP_VERSION_NAME").orElse("0.1.0-dev").get()
-val appVersionCode = providers.environmentVariable("APP_VERSION_CODE").orElse("1").get().toIntOrNull() ?: 1
-val targetAbis = providers.gradleProperty("targetAbis")
-    .orElse("arm64-v8a,armeabi-v7a")
-    .get()
-    .split(',')
-    .map { it.trim() }
-    .filter { it.isNotEmpty() }
+val appVersionCode =
+    providers
+        .environmentVariable("APP_VERSION_CODE")
+        .orElse("1")
+        .get()
+        .toIntOrNull() ?: 1
+val targetAbis =
+    providers
+        .gradleProperty("targetAbis")
+        .orElse("arm64-v8a,armeabi-v7a")
+        .get()
+        .split(',')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
 
 val releaseStoreFilePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
 val releaseStorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
 val releaseKeyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
 val releaseKeyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull
-val hasReleaseSigning = !releaseStoreFilePath.isNullOrBlank() &&
-    !releaseStorePassword.isNullOrBlank() &&
-    !releaseKeyAlias.isNullOrBlank() &&
-    !releaseKeyPassword.isNullOrBlank()
+val hasReleaseSigning =
+    !releaseStoreFilePath.isNullOrBlank() &&
+        !releaseStorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank()
 
 android {
     namespace = "com.mythos.library"
@@ -108,15 +116,16 @@ android {
             useLegacyPackaging = true
         }
         resources {
-            excludes += setOf(
-                "/META-INF/{AL2.0,LGPL2.1}",
-                "/META-INF/LICENSE*",
-                "/META-INF/NOTICE*",
-                "/META-INF/DEPENDENCIES",
-                "/DebugProbesKt.bin",
-                "/kotlin-tooling-metadata.json",
-                "/org/apache/commons/codec/language/bm/**",
-            )
+            excludes +=
+                setOf(
+                    "/META-INF/{AL2.0,LGPL2.1}",
+                    "/META-INF/LICENSE*",
+                    "/META-INF/NOTICE*",
+                    "/META-INF/DEPENDENCIES",
+                    "/DebugProbesKt.bin",
+                    "/kotlin-tooling-metadata.json",
+                    "/org/apache/commons/codec/language/bm/**",
+                )
         }
     }
 
