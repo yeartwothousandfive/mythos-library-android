@@ -17,12 +17,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import com.mythos.library.core.network.RetryDelay
+import com.mythos.library.core.network.ThreadRetryDelay
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 
 class ApiClientInterceptorTest {
+
+    /** Records requested backoff durations instead of sleeping; [onSleep] decides the outcome. */
+    private class RecordingRetryDelay(
+        private val onSleep: (okhttp3.Call, Long) -> Boolean = { _, _ -> true },
+    ) : RetryDelay {
+        val requestedDelaysMs = mutableListOf<Long>()
+
+        override fun sleep(call: okhttp3.Call, durationMs: Long): Boolean {
+            requestedDelaysMs += durationMs
+            return onSleep(call, durationMs)
+        }
+    }
 
     private lateinit var server: MockWebServer
 
@@ -149,87 +162,126 @@ class ApiClientInterceptorTest {
     @Test
     fun doesNotRetryOrLogErrorWhenGetCallIsCanceled() {
         val logged = mutableListOf<Triple<LogLevel, String, String>>()
-        val client = OkHttpClient.Builder()
-            .addInterceptor(
-                MythosApiInterceptor(
-                    serverUrlProvider = { server.url("/").toString().trimEnd('/') },
-                    bearerTokenProvider = { "mythos_m1_testtoken1234567890" },
-                    userAgent = "MythosAndroid/1.0.0",
-                    statusTracker = ServerStatusTracker(),
-                    logCallback = { level, tag, msg -> logged.add(Triple(level, tag, msg)) },
-                    retryBackoffMs = 5_000L,
-                ),
-            )
-            .build()
+        val retryDelay = RecordingRetryDelay()
+        val client = clientWith(retryDelay, logCallback = { level, tag, msg -> logged.add(Triple(level, tag, msg)) })
 
-        val req = Request.Builder()
-            .url("${MythosApiInterceptor.PLACEHOLDER_BASE_URL}api/v1/books/240001/cover")
-            .get()
-            .build()
-
-        val call = client.newCall(req)
+        val call = client.newCall(placeholderGet("api/v1/books/240001/cover"))
         call.cancel()
 
-        val startedMs = System.currentTimeMillis()
         try {
             call.execute()
             fail("Expected canceled call to throw IOException")
         } catch (_: IOException) {
             // Expected
         }
-        val elapsedMs = System.currentTimeMillis() - startedMs
 
-        assertTrue("Canceled call should fail promptly without retry sleep (took ${elapsedMs}ms)", elapsedMs < 1_000L)
+        assertTrue("Canceled call must never request a retry backoff", retryDelay.requestedDelaysMs.isEmpty())
         assertEquals(0, server.requestCount)
-        assertTrue("Canceled call must not emit WARN/ERROR logs: $logged", logged.none { it.first == LogLevel.WARN || it.first == LogLevel.ERROR })
+        assertTrue(
+            "Canceled call must not emit WARN/ERROR logs: $logged",
+            logged.none { it.first == LogLevel.WARN || it.first == LogLevel.ERROR },
+        )
     }
 
     @Test
-    fun abortsRetryBackoffPromptlyWhenCallCanceledDuringColdStartRetry() {
+    fun abortsRetryBackoffWhenCallCanceledDuringColdStartRetry() {
         server.enqueue(MockResponse().setResponseCode(503).setBody("waking up"))
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"ok":true}"""))
 
-        val retryLogged = CountDownLatch(1)
-        val client = OkHttpClient.Builder()
-            .addInterceptor(
-                MythosApiInterceptor(
-                    serverUrlProvider = { server.url("/").toString().trimEnd('/') },
-                    bearerTokenProvider = { "mythos_m1_testtoken1234567890" },
-                    userAgent = "MythosAndroid/1.0.0",
-                    statusTracker = ServerStatusTracker(),
-                    logCallback = { level, _, msg ->
-                        if (level == LogLevel.WARN && msg.contains("cold-start retry")) {
-                            retryLogged.countDown()
-                        }
-                    },
-                    retryBackoffMs = 5_000L,
-                ),
-            )
-            .build()
-
-        val req = Request.Builder()
-            .url("${MythosApiInterceptor.PLACEHOLDER_BASE_URL}api/v1/books/1/cover")
-            .get()
-            .build()
-
-        val call = client.newCall(req)
-        val cancelThread = thread {
-            if (retryLogged.await(3, TimeUnit.SECONDS)) {
-                call.cancel()
-            }
+        // Simulates the user canceling while the interceptor waits for the backoff.
+        val retryDelay = RecordingRetryDelay { call, _ ->
+            call.cancel()
+            false
         }
+        val client = clientWith(retryDelay)
 
-        val startedMs = System.currentTimeMillis()
         try {
-            call.execute()
+            client.newCall(placeholderGet("api/v1/books/1/cover")).execute()
             fail("Expected canceled retry call to throw IOException")
         } catch (_: IOException) {
             // Expected
         }
-        cancelThread.join(2_000L)
-        val elapsedMs = System.currentTimeMillis() - startedMs
 
-        assertTrue("Retry backoff should abort promptly on cancel (took ${elapsedMs}ms)", elapsedMs < 2_000L)
+        assertEquals(listOf(TEST_BACKOFF_MS), retryDelay.requestedDelaysMs)
+        assertEquals("The second attempt must never be sent", 1, server.requestCount)
+    }
+
+    @Test
+    fun retriesColdStartGetWithLinearBackoffThenReturnsFinalResponse() {
+        server.enqueue(MockResponse().setResponseCode(502))
+        server.enqueue(MockResponse().setResponseCode(504))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"ok":true}"""))
+        val retryDelay = RecordingRetryDelay()
+
+        clientWith(retryDelay).newCall(placeholderGet("api/v1/sync")).execute().use { resp ->
+            assertEquals(200, resp.code)
+        }
+
+        assertEquals(listOf(TEST_BACKOFF_MS, 2 * TEST_BACKOFF_MS), retryDelay.requestedDelaysMs)
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun stopsRetryingAfterMaxAttemptsAndReturnsLastColdStartResponse() {
+        repeat(4) { server.enqueue(MockResponse().setResponseCode(503)) }
+        val retryDelay = RecordingRetryDelay()
+
+        clientWith(retryDelay).newCall(placeholderGet("api/v1/sync")).execute().use { resp ->
+            assertEquals(503, resp.code)
+        }
+
+        assertEquals(2, retryDelay.requestedDelaysMs.size)
+        assertEquals("1 initial attempt + 2 retries", 3, server.requestCount)
+    }
+
+    @Test
+    fun neverRetriesNonIdempotentPost() {
+        server.enqueue(MockResponse().setResponseCode(503))
+        val retryDelay = RecordingRetryDelay()
+        val post = Request.Builder()
+            .url("${MythosApiInterceptor.PLACEHOLDER_BASE_URL}api/v1/mutations")
+            .post("{}".toRequestBody("application/json".toMediaType()))
+            .build()
+
+        clientWith(retryDelay).newCall(post).execute().use { resp ->
+            assertEquals(503, resp.code)
+        }
+
+        assertTrue(retryDelay.requestedDelaysMs.isEmpty())
         assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun threadRetryDelayReturnsFalseImmediatelyForCanceledCall() {
+        val call = OkHttpClient().newCall(Request.Builder().url(server.url("/")).build())
+        call.cancel()
+
+        assertFalse(ThreadRetryDelay.sleep(call, durationMs = 60_000L))
+    }
+
+    private fun clientWith(
+        retryDelay: RetryDelay,
+        logCallback: ((LogLevel, String, String) -> Unit)? = null,
+    ): OkHttpClient = OkHttpClient.Builder()
+        .addInterceptor(
+            MythosApiInterceptor(
+                serverUrlProvider = { server.url("/").toString().trimEnd('/') },
+                bearerTokenProvider = { "mythos_m1_testtoken1234567890" },
+                userAgent = "MythosAndroid/1.0.0",
+                statusTracker = ServerStatusTracker(),
+                logCallback = logCallback,
+                retryBackoffMs = TEST_BACKOFF_MS,
+                retryDelay = retryDelay,
+            ),
+        )
+        .build()
+
+    private fun placeholderGet(path: String): Request = Request.Builder()
+        .url("${MythosApiInterceptor.PLACEHOLDER_BASE_URL}$path")
+        .get()
+        .build()
+
+    private companion object {
+        const val TEST_BACKOFF_MS = 1_000L
     }
 }

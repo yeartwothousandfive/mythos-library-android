@@ -94,6 +94,34 @@ class ServerStatusTracker @Inject constructor() {
 }
 
 /**
+ * Waits between cold-start retries. Injected so tests can assert retry decisions without
+ * sleeping on the wall clock.
+ */
+fun interface RetryDelay {
+    /** Returns true to proceed with the retry, false when the call was canceled meanwhile. */
+    fun sleep(call: Call, durationMs: Long): Boolean
+}
+
+internal object ThreadRetryDelay : RetryDelay {
+    override fun sleep(call: Call, durationMs: Long): Boolean {
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(durationMs)
+        while (true) {
+            if (call.isCanceled()) return false
+            val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
+            if (remainingMs <= 0L) return !call.isCanceled()
+            try {
+                Thread.sleep(minOf(remainingMs, CANCEL_POLL_INTERVAL_MS))
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
+        }
+    }
+}
+
+private const val CANCEL_POLL_INTERVAL_MS = 50L
+
+/**
  * Dynamic host rewrite, Bearer injection, BotGuard-compliant User-Agent, and
  * Render Free cold-start retry (idempotent GET requests on 502/503/504).
  */
@@ -104,6 +132,7 @@ class MythosApiInterceptor(
     private val statusTracker: ServerStatusTracker,
     private val logCallback: ((LogLevel, String, String) -> Unit)? = null,
     private val retryBackoffMs: Long = RETRY_BACKOFF_MS,
+    private val retryDelay: RetryDelay = ThreadRetryDelay,
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -228,18 +257,7 @@ class MythosApiInterceptor(
     private fun sleepForRetry(call: Call, durationMs: Long): Boolean {
         if (call.isCanceled()) return false
         if (durationMs <= 0L) return true
-        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(durationMs)
-        while (true) {
-            if (call.isCanceled()) return false
-            val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
-            if (remainingMs <= 0L) return !call.isCanceled()
-            try {
-                Thread.sleep(minOf(remainingMs, CANCEL_POLL_INTERVAL_MS))
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                return false
-            }
-        }
+        return retryDelay.sleep(call, durationMs)
     }
 
     companion object {
@@ -247,7 +265,6 @@ class MythosApiInterceptor(
         const val PLACEHOLDER_BASE_URL = "https://$PLACEHOLDER_HOST/"
         private const val MAX_COLD_START_RETRIES = 2
         private const val RETRY_BACKOFF_MS = 2_000L
-        private const val CANCEL_POLL_INTERVAL_MS = 50L
         private val RETRYABLE_CODES = setOf(502, 503, 504)
         private val WHITESPACE_REGEX = Regex("\\s+")
 
