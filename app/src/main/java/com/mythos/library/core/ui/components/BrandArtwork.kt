@@ -112,7 +112,7 @@ fun MythosBrandLockup(
             tint = if (brandColors.isDynamicColorActive) colorScheme.primary else null,
             contentDescription = "Mythos Library emblem",
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
         Text(
             text = "MYTHOS",
             style = wordmarkStyle,
@@ -126,18 +126,18 @@ fun MythosBrandLockup(
                 modifier = Modifier
                     .width(28.dp)
                     .height(1.dp)
-                    .background(accentColor.copy(alpha = 0.65f)),
+                    .background(accentColor.copy(alpha = 0.55f)),
             )
             Text(
                 text = "LIBRARY",
                 style = submarkStyle,
-                color = accentColor.copy(alpha = 0.9f),
+                color = accentColor.copy(alpha = 0.92f),
             )
             Box(
                 modifier = Modifier
                     .width(28.dp)
                     .height(1.dp)
-                    .background(accentColor.copy(alpha = 0.65f)),
+                    .background(accentColor.copy(alpha = 0.55f)),
             )
         }
     }

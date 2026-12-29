@@ -5,33 +5,52 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.DownloadDone
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -70,6 +90,10 @@ import com.mythos.library.core.transfer.TransferManager
 import com.mythos.library.core.ui.components.ConfirmActionDialog
 import com.mythos.library.core.ui.components.MythosTopBarBrandTitle
 import com.mythos.library.core.ui.components.WakingServerBanner
+import com.mythos.library.core.ui.theme.MythosLayout
+import com.mythos.library.core.ui.theme.MythosMotion
+import com.mythos.library.core.ui.theme.MythosSpacing
+import com.mythos.library.core.ui.theme.MythosThemeDefaults
 import com.mythos.library.feature.annotations.AnnotationEditorHost
 import com.mythos.library.feature.annotations.AnnotationEditorMode
 import com.mythos.library.feature.annotations.toEditMode
@@ -89,11 +113,15 @@ import kotlinx.coroutines.launch
 import java.io.File
 import javax.inject.Inject
 
-private enum class TopTab(val label: String, val icon: ImageVector) {
-    HOME("Home", Icons.Rounded.Home),
-    LIBRARY("Library", Icons.Rounded.AutoStories),
-    BROWSE("Browse", Icons.Rounded.Explore),
-    DOWNLOADS("Downloads", Icons.Rounded.DownloadDone),
+private enum class TopTab(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+) {
+    HOME("Home", Icons.Rounded.Home, Icons.Outlined.Home),
+    LIBRARY("Library", Icons.Rounded.AutoStories, Icons.Outlined.AutoStories),
+    BROWSE("Browse", Icons.Rounded.Explore, Icons.Outlined.Explore),
+    DOWNLOADS("Downloads", Icons.Rounded.DownloadDone, Icons.Outlined.DownloadDone),
 }
 
 @HiltViewModel
@@ -242,10 +270,13 @@ fun MainShellScreen(
     viewModel: MainShellViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
+    val reducedMotion = MythosThemeDefaults.reducedMotion
     var selectedTab by rememberSaveable { mutableStateOf(TopTab.HOME) }
     var activeBookId by rememberSaveable { mutableStateOf<Long?>(null) }
     var notebookEditorMode by remember { mutableStateOf<AnnotationEditorMode?>(null) }
     var notebookPendingDelete by remember { mutableStateOf<AnnotationEntity?>(null) }
+    var overflowExpanded by remember { mutableStateOf(false) }
+    var showSignOutConfirm by remember { mutableStateOf(false) }
 
     val allBooks by viewModel.allBooks.collectAsStateWithLifecycle()
     val continueReading by viewModel.continueReading.collectAsStateWithLifecycle()
@@ -264,6 +295,11 @@ fun MainShellScreen(
         downloads
             .filter { it.status == TransferManager.STATUS_COMPLETED }
             .mapTo(HashSet()) { it.bookId }
+    }
+    val activeTransferCount = remember(downloads) {
+        downloads.count {
+            it.status == TransferManager.STATUS_DOWNLOADING || it.status == TransferManager.STATUS_QUEUED
+        }
     }
     val booksById = remember(allBooks) { allBooks.associateBy { it.id } }
 
@@ -306,6 +342,21 @@ fun MainShellScreen(
         )
     }
 
+    if (showSignOutConfirm) {
+        ConfirmActionDialog(
+            title = "Sign out?",
+            message = "Your server URL and downloaded offline files stay on this device, " +
+                "but you will need your PIN to sync again.",
+            confirmLabel = "Sign Out",
+            isDestructive = true,
+            onConfirm = {
+                showSignOutConfirm = false
+                viewModel.signOut()
+            },
+            onDismiss = { showSignOutConfirm = false },
+        )
+    }
+
     val openBookId = activeBookId
     if (openBookId != null) {
         BookDetailScreen(
@@ -318,72 +369,188 @@ fun MainShellScreen(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 600.dp
+        val useRail = maxWidth >= MythosLayout.railBreakpoint
 
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
-                TopAppBar(
-                    title = {
-                        if (selectedTab == TopTab.HOME) {
-                            MythosTopBarBrandTitle()
-                        } else {
-                            Text(selectedTab.label)
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { viewModel.sync(forceFull = true) }) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Sync now")
-                        }
-                        IconButton(onClick = onOpenLogs) {
-                            Icon(Icons.Rounded.BugReport, contentDescription = "App logs")
-                        }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            IconButton(
-                                onClick = {
-                                    val nextEnabled = !session.dynamicColorEnabled
-                                    viewModel.toggleDynamicColor(session.dynamicColorEnabled)
-                                    Toast.makeText(
-                                        context,
-                                        if (nextEnabled) {
-                                            "Material You dynamic color enabled"
-                                        } else {
-                                            "Mythos brand palette enabled"
-                                        },
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                },
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Palette,
-                                    contentDescription = if (session.dynamicColorEnabled) {
-                                        "Switch to Mythos brand palette"
-                                    } else {
-                                        "Switch to Material You dynamic color"
-                                    },
-                                    tint = if (session.dynamicColorEnabled) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        LocalContentColor.current
-                                    },
+                Column {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        title = {
+                            if (selectedTab == TopTab.HOME) {
+                                MythosTopBarBrandTitle()
+                            } else {
+                                Text(
+                                    text = selectedTab.label,
+                                    style = MaterialTheme.typography.titleLarge,
                                 )
                             }
-                        }
-                        IconButton(onClick = viewModel::signOut) {
-                            Icon(Icons.Rounded.Logout, contentDescription = "Sign out")
-                        }
-                    },
-                )
+                        },
+                        actions = {
+                            IconButton(
+                                onClick = { viewModel.sync(forceFull = true) },
+                                enabled = !syncState.isSyncing,
+                            ) {
+                                if (syncState.isSyncing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                } else {
+                                    BadgedBox(
+                                        badge = {
+                                            if (pendingMutations > 0) {
+                                                Badge(containerColor = MaterialTheme.colorScheme.primary)
+                                            }
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = if (pendingMutations > 0) {
+                                                "Sync library ($pendingMutations pending)"
+                                            } else {
+                                                "Sync library"
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box {
+                                IconButton(onClick = { overflowExpanded = true }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "More options",
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = overflowExpanded,
+                                    onDismissRequest = { overflowExpanded = false },
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    if (session.dynamicColorEnabled) {
+                                                        "Use Mythos brand palette"
+                                                    } else {
+                                                        "Use Material You colors"
+                                                    },
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Palette,
+                                                    contentDescription = null,
+                                                    tint = if (session.dynamicColorEnabled) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                )
+                                            },
+                                            onClick = {
+                                                overflowExpanded = false
+                                                val nextEnabled = !session.dynamicColorEnabled
+                                                viewModel.toggleDynamicColor(session.dynamicColorEnabled)
+                                                Toast.makeText(
+                                                    context,
+                                                    if (nextEnabled) {
+                                                        "Material You dynamic color enabled"
+                                                    } else {
+                                                        "Mythos brand palette enabled"
+                                                    },
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            },
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Diagnostic logs") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.BugReport,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        },
+                                        onClick = {
+                                            overflowExpanded = false
+                                            onOpenLogs()
+                                        },
+                                    )
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(vertical = MythosSpacing.xxs),
+                                        color = MaterialTheme.colorScheme.outlineVariant,
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "Sign out",
+                                                color = MaterialTheme.colorScheme.error,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                            )
+                                        },
+                                        onClick = {
+                                            overflowExpanded = false
+                                            showSignOutConfirm = true
+                                        },
+                                    )
+                                }
+                            }
+                        },
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                }
             },
             bottomBar = {
                 if (!useRail) {
-                    NavigationBar {
-                        TopTab.entries.forEach { tab ->
-                            NavigationBarItem(
-                                selected = selectedTab == tab,
-                                onClick = { selectedTab = tab },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label) },
-                            )
+                    Column {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            tonalElevation = 0.dp,
+                        ) {
+                            TopTab.entries.forEach { tab ->
+                                val isSelected = selectedTab == tab
+                                NavigationBarItem(
+                                    selected = isSelected,
+                                    onClick = { selectedTab = tab },
+                                    icon = {
+                                        TabIconWithOptionalBadge(
+                                            tab = tab,
+                                            selected = isSelected,
+                                            activeTransferCount = activeTransferCount,
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = tab.label,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
@@ -395,28 +562,62 @@ fun MainShellScreen(
                     .padding(padding),
             ) {
                 if (useRail) {
-                    NavigationRail {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
                         TopTab.entries.forEach { tab ->
+                            val isSelected = selectedTab == tab
                             NavigationRailItem(
-                                selected = selectedTab == tab,
+                                selected = isSelected,
                                 onClick = { selectedTab = tab },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label) },
+                                icon = {
+                                    TabIconWithOptionalBadge(
+                                        tab = tab,
+                                        selected = isSelected,
+                                        activeTransferCount = activeTransferCount,
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    )
+                                },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
                             )
                         }
                     }
+                    VerticalDivider(
+                        modifier = Modifier.fillMaxHeight(),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    )
                 }
 
                 Column(modifier = Modifier.weight(1f).fillMaxSize()) {
                     if (isWakingServer) {
                         WakingServerBanner(
                             message = "Waking up your Mythos server… cached books stay available offline.",
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = MythosSpacing.md, vertical = MythosSpacing.xs),
                         )
                     }
 
-                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                        when (selectedTab) {
+                    Crossfade(
+                        targetState = selectedTab,
+                        animationSpec = tween(
+                            durationMillis = if (reducedMotion) 0 else MythosMotion.FAST_MS,
+                        ),
+                        label = "MainTabCrossfade",
+                        modifier = Modifier.weight(1f).fillMaxSize(),
+                    ) { tab ->
+                        when (tab) {
                             TopTab.HOME -> HomeScreen(
                                 serverUrl = session.serverUrl,
                                 allBooks = allBooks,
@@ -465,6 +666,7 @@ fun MainShellScreen(
                                 },
                             )
                             TopTab.DOWNLOADS -> DownloadsScreen(
+                                serverUrl = session.serverUrl,
                                 downloads = downloads,
                                 booksById = booksById,
                                 onOpenBook = { activeBookId = it },
@@ -497,5 +699,30 @@ fun MainShellScreen(
                 viewModel.updateBookmark(item, label, onDone = { notebookEditorMode = null })
             },
         )
+    }
+}
+
+@Composable
+private fun TabIconWithOptionalBadge(
+    tab: TopTab,
+    selected: Boolean,
+    activeTransferCount: Int,
+) {
+    val icon = if (selected) tab.selectedIcon else tab.unselectedIcon
+    if (tab == TopTab.DOWNLOADS && activeTransferCount > 0) {
+        BadgedBox(
+            badge = {
+                Badge(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ) {
+                    Text(activeTransferCount.toString())
+                }
+            },
+        ) {
+            Icon(imageVector = icon, contentDescription = null)
+        }
+    } else {
+        Icon(imageVector = icon, contentDescription = null)
     }
 }

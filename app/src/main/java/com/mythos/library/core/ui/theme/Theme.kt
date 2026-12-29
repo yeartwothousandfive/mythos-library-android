@@ -15,6 +15,11 @@ object MythosThemeDefaults {
         @Composable
         @ReadOnlyComposable
         get() = LocalMythosBrandColors.current
+
+    val reducedMotion: Boolean
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalMythosReducedMotion.current
 }
 
 /**
@@ -42,8 +47,12 @@ fun MythosTheme(
     }
 
     val brandColors = MythosBrandColors(isDynamicColorActive = useDynamicColor)
+    val reducedMotion = rememberReducedMotionEnabled()
 
-    CompositionLocalProvider(LocalMythosBrandColors provides brandColors) {
+    CompositionLocalProvider(
+        LocalMythosBrandColors provides brandColors,
+        LocalMythosReducedMotion provides reducedMotion,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = MythosTypography,

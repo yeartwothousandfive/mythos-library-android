@@ -138,6 +138,8 @@ fun AudiobookListenOverlay(
     val pageBg = Color(theme.bgArgb)
     val inkColor = Color(theme.fgArgb)
     val accentColor = if (isDark) MythosPalette.GoldenEmber else MythosPalette.AncientCopper
+    val onAccentColor = if (isDark) MythosPalette.VoidNight else Color.White
+    val reducedMotion = com.mythos.library.core.ui.theme.MythosThemeDefaults.reducedMotion
     val activeCardBg = if (isDark) {
         Color(0xFF1F2B34)
     } else {
@@ -427,8 +429,12 @@ fun AudiobookListenOverlay(
                     // Quick return pill if user scrolled away from the active spoken passage
                     androidx.compose.animation.AnimatedVisibility(
                         visible = !activeVisible && state.passages.isNotEmpty(),
-                        enter = fadeIn(),
-                        exit = fadeOut(),
+                        enter = fadeIn(
+                            androidx.compose.animation.core.tween(if (reducedMotion) 0 else 180),
+                        ),
+                        exit = fadeOut(
+                            androidx.compose.animation.core.tween(if (reducedMotion) 0 else 120),
+                        ),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 8.dp),
@@ -449,8 +455,9 @@ fun AudiobookListenOverlay(
                             Text(
                                 text = "Sync to current passage",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                fontWeight = FontWeight.SemiBold,
+                                color = onAccentColor,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                             )
                         }
                     }
@@ -501,7 +508,7 @@ fun AudiobookListenOverlay(
 
                         Text(
                             text = NarratorPassageExtractor.formatDuration(previewElapsed),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             color = inkColor.copy(alpha = 0.72f),
                         )
                         Text(
@@ -517,7 +524,7 @@ fun AudiobookListenOverlay(
                         )
                         Text(
                             text = "≈${NarratorPassageExtractor.formatDuration(previewRemaining)} left",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             color = inkColor.copy(alpha = 0.72f),
                         )
                     }
@@ -538,7 +545,7 @@ fun AudiobookListenOverlay(
                             enabled = canPrev,
                             containerColor = controlButtonBg,
                             tint = inkColor.copy(alpha = if (canPrev) 0.9f else 0.35f),
-                            size = 46.dp,
+                            size = 48.dp,
                             onClick = onPrevChapter,
                         )
 
@@ -561,7 +568,7 @@ fun AudiobookListenOverlay(
                             Box(contentAlignment = Alignment.Center) {
                                 if (state.isPreparing) {
                                     CircularProgressIndicator(
-                                        color = Color.White,
+                                        color = onAccentColor,
                                         strokeWidth = 2.5.dp,
                                         modifier = Modifier.size(28.dp),
                                     )
@@ -569,7 +576,7 @@ fun AudiobookListenOverlay(
                                     Icon(
                                         imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                         contentDescription = if (state.isPlaying) "Pause narration" else "Play narration",
-                                        tint = Color.White,
+                                        tint = onAccentColor,
                                         modifier = Modifier.size(34.dp),
                                     )
                                 }
@@ -591,7 +598,7 @@ fun AudiobookListenOverlay(
                             enabled = canNext,
                             containerColor = controlButtonBg,
                             tint = inkColor.copy(alpha = if (canNext) 0.9f else 0.35f),
-                            size = 46.dp,
+                            size = 48.dp,
                             onClick = onNextChapter,
                         )
                     }
@@ -932,7 +939,7 @@ fun AudiobookMiniPlayerBar(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = onTogglePlayPause, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = onTogglePlayPause) {
                 if (state.isPreparing) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 } else {
@@ -942,10 +949,10 @@ fun AudiobookMiniPlayerBar(
                     )
                 }
             }
-            IconButton(onClick = onExpand, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = onExpand) {
                 Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Expand audiobook player")
             }
-            IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = onClose) {
                 Icon(Icons.Rounded.Close, contentDescription = "Stop narration")
             }
         }

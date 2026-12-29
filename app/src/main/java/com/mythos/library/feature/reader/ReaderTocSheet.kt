@@ -20,16 +20,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,6 +44,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mythos.library.core.ui.components.EmptyStateCard
+import com.mythos.library.core.ui.components.MythosSearchField
+import com.mythos.library.core.ui.theme.tabularFigures
 import com.mythos.library.feature.reader.engine.ReaderChapterItem
 import com.mythos.library.feature.reader.engine.ReaderTocBuilder
 import kotlinx.coroutines.launch
@@ -128,25 +127,13 @@ fun ReaderTocSheet(
             }
 
             if (chapters.size > 6) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
+                MythosSearchField(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "Search chapters…",
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp),
-                    placeholder = { Text("Search chapters...") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Search, contentDescription = null)
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear search")
-                            }
-                        }
-                    },
                 )
             } else {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -159,17 +146,22 @@ fun ReaderTocSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .padding(32.dp),
+                        .padding(24.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = if (chapters.isEmpty()) {
-                            "No chapters available for this file."
+                    EmptyStateCard(
+                        title = if (chapters.isEmpty()) "No Table of Contents" else "No Matching Chapters",
+                        message = if (chapters.isEmpty()) {
+                            "No chapters are available for this file."
                         } else {
                             "No chapters match \"$searchQuery\"."
                         },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        actionLabel = if (searchQuery.isNotEmpty()) "Clear Search" else null,
+                        onAction = if (searchQuery.isNotEmpty()) {
+                            { searchQuery = "" }
+                        } else {
+                            null
+                        },
                     )
                 }
             } else {
@@ -202,8 +194,8 @@ fun ReaderTocSheet(
                                 .padding(
                                     start = 16.dp + indentDp,
                                     end = 16.dp,
-                                    top = 12.dp,
-                                    bottom = 12.dp,
+                                    top = 14.dp,
+                                    bottom = 14.dp,
                                 ),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -248,7 +240,7 @@ fun ReaderTocSheet(
                             } else {
                                 Text(
                                     text = pctText,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.tabularFigures(),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }

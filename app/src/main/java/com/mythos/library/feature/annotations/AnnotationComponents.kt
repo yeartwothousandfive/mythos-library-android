@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,10 +31,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
@@ -67,11 +72,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.mythos.library.core.annotations.AnnotationHelpers
 import com.mythos.library.core.annotations.AnnotationType
 import com.mythos.library.core.annotations.HighlightColor
@@ -81,7 +90,9 @@ import com.mythos.library.core.database.BookEntity
 import com.mythos.library.core.ui.components.ConfirmActionDialog
 import com.mythos.library.core.ui.components.EmptyStateCard
 import com.mythos.library.core.ui.components.MythosSearchField
+import com.mythos.library.core.ui.components.MythosSectionHeader
 import com.mythos.library.core.ui.components.toComposeColor
+import com.mythos.library.core.ui.theme.tabularFigures
 
 enum class ReaderNotebookTab(val label: String) {
     BOOKMARKS("Bookmarks"),
@@ -232,11 +243,13 @@ fun HighlightColorPillRow(
                     color = if (isSelected) swatch else MaterialTheme.colorScheme.outlineVariant,
                 ),
                 modifier = Modifier
+                    .defaultMinSize(minHeight = 40.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .clickable { onSelect(color) },
+                    .clickable(role = Role.RadioButton) { onSelect(color) }
+                    .semantics { selected = isSelected },
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -252,6 +265,14 @@ fun HighlightColorPillRow(
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                 }
             }
         }
@@ -584,8 +605,9 @@ fun AnnotationCard(
 
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)),
     ) {
         Row(modifier = Modifier.height(IntrinsicSize.Min)) {
             if (hlColor != null) {
@@ -633,13 +655,14 @@ fun AnnotationCard(
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontFamily = FontFamily.Serif,
                                 fontStyle = FontStyle.Normal,
+                                lineHeight = 22.sp,
                             ),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         if (!annotation.note.isNullOrBlank()) {
                             Text(
                                 text = annotation.note,
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -655,7 +678,7 @@ fun AnnotationCard(
                         }
                         Text(
                             text = annotation.body.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
@@ -697,7 +720,7 @@ fun AnnotationCard(
                 if (metaText.isNotEmpty()) {
                     Text(
                         text = metaText,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.tabularFigures(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -1050,34 +1073,25 @@ fun BookDetailNotebookSection(
     var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0=Highlights, 1=Notes, 2=Bookmarks
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Notebook (${annotations.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "Highlights, personal notes, and saved bookmarks",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (annotations.isNotEmpty()) {
-                OutlinedButton(
-                    onClick = onExportMarkdown,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Markdown", style = MaterialTheme.typography.labelMedium)
+        MythosSectionHeader(
+            title = "Notebook",
+            count = annotations.size,
+            subtitle = "Highlights, personal notes, and saved bookmarks",
+            trailing = if (annotations.isNotEmpty()) {
+                {
+                    OutlinedButton(
+                        onClick = onExportMarkdown,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Markdown", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
-            }
-        }
+            } else {
+                null
+            },
+        )
 
         PrimaryTabRow(selectedTabIndex = selectedTab) {
             Tab(
@@ -1100,7 +1114,11 @@ fun BookDetailNotebookSection(
         when (selectedTab) {
             0 -> {
                 if (highlights.isEmpty()) {
-                    EmptyStateCard("No highlights yet. Select text in the reader or save a memorable quote below.")
+                    EmptyStateCard(
+                        title = "No Highlights Yet",
+                        message = "Select text in the reader or save a memorable quote below.",
+                        icon = Icons.Rounded.FormatQuote,
+                    )
                 } else {
                     highlights.forEach { hl ->
                         AnnotationCard(
@@ -1123,7 +1141,11 @@ fun BookDetailNotebookSection(
 
             1 -> {
                 if (notes.isEmpty()) {
-                    EmptyStateCard("No notes for this book yet. Write a quick thought or review below.")
+                    EmptyStateCard(
+                        title = "No Notes Yet",
+                        message = "Write a quick thought, theme, or review for this book below.",
+                        icon = Icons.Rounded.EditNote,
+                    )
                 } else {
                     notes.forEach { note ->
                         AnnotationCard(
@@ -1146,7 +1168,11 @@ fun BookDetailNotebookSection(
 
             2 -> {
                 if (bookmarks.isEmpty()) {
-                    EmptyStateCard("No bookmarks saved yet. Tap the bookmark icon while reading to mark your place.")
+                    EmptyStateCard(
+                        title = "No Bookmarks Yet",
+                        message = "Tap the bookmark icon while reading to mark your place.",
+                        icon = Icons.Rounded.BookmarkBorder,
+                    )
                 } else {
                     bookmarks.forEach { bm ->
                         AnnotationCard(
@@ -1350,10 +1376,23 @@ fun PersonalNotebookSection(
         if (filtered.isEmpty()) {
             item {
                 EmptyStateCard(
-                    if (hasActiveFilter) {
-                        "No matching notebook entries. Try adjusting your search words, color filter, or book filter."
+                    title = if (hasActiveFilter) "No Matching Entries" else "Your Notebook Is Empty",
+                    message = if (hasActiveFilter) {
+                        "Try adjusting your search words, color filter, or book filter."
                     } else {
-                        "Your notebook is empty. Highlight passages while reading, bookmark pages, or jot down notes and they will appear here."
+                        "Highlight passages while reading, bookmark pages, or jot down notes and they will appear here."
+                    },
+                    icon = Icons.Rounded.FormatQuote,
+                    actionLabel = if (hasActiveFilter) "Reset Filters" else null,
+                    onAction = if (hasActiveFilter) {
+                        {
+                            typeFilter = NotebookTypeFilter.ALL
+                            colorFilter = null
+                            bookIdFilter = null
+                            searchQuery = ""
+                        }
+                    } else {
+                        null
                     },
                 )
             }

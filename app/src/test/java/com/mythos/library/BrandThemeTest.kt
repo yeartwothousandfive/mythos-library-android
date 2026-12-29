@@ -107,6 +107,25 @@ class BrandThemeTest {
         }
     }
 
+    @Test
+    fun designTokensMeetAccessibilityAndMotionInvariants() {
+        assertTrue(
+            "Touch target token must be >= 48dp",
+            com.mythos.library.core.ui.theme.MythosSpacing.touchTarget.value >= 48f,
+        )
+        assertTrue(
+            "Exit motion should be faster than standard enter motion",
+            com.mythos.library.core.ui.theme.MythosMotion.EXIT_MS <
+                com.mythos.library.core.ui.theme.MythosMotion.STANDARD_MS,
+        )
+        // Audiobook Listen accent foreground/background pairs (dark: VoidNight on GoldenEmber,
+        // light: White on AncientCopper)
+        val darkAccentContrast = contrastRatio(MythosPalette.VoidNight, MythosPalette.GoldenEmber)
+        val lightAccentContrast = contrastRatio(Color.White, MythosPalette.AncientCopper)
+        assertTrue("Dark audiobook accent contrast below AA: $darkAccentContrast", darkAccentContrast >= 4.5)
+        assertTrue("Light audiobook accent contrast below AA: $lightAccentContrast", lightAccentContrast >= 4.5)
+    }
+
     private fun relativeLuminance(color: Color): Double {
         fun linearize(channel: Float): Double {
             val c = channel.toDouble()

@@ -115,7 +115,7 @@ fun ManageVoicesOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 RoundedSquareIconButton(
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -128,7 +128,7 @@ fun ManageVoicesOverlay(
                     modifier = Modifier.align(Alignment.CenterStart),
                 )
                 Text(
-                    text = "Manage voices",
+                    text = "Manage Voices",
                     style = MaterialTheme.typography.titleLarge.copy(
                         fontFamily = FontFamily.Serif,
                         fontWeight = FontWeight.Bold,
@@ -136,12 +136,13 @@ fun ManageVoicesOverlay(
                     modifier = Modifier.align(Alignment.Center),
                 )
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item(key = "intro") {

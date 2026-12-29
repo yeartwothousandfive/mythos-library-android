@@ -3,6 +3,7 @@ package com.mythos.library.feature.reader
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Palette
@@ -41,7 +44,6 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,8 +68,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,6 +84,10 @@ import com.mythos.library.core.common.shortMessage
 import com.mythos.library.core.database.AnnotationEntity
 import com.mythos.library.core.logging.LogLevel
 import com.mythos.library.core.ui.components.LabeledToolbarButton
+import com.mythos.library.core.ui.theme.MythosMotion
+import com.mythos.library.core.ui.theme.MythosSpacing
+import com.mythos.library.core.ui.theme.MythosThemeDefaults
+import com.mythos.library.core.ui.theme.tabularFigures
 import com.mythos.library.feature.annotations.AnnotationEditorHost
 import com.mythos.library.feature.annotations.AnnotationEditorMode
 import com.mythos.library.feature.annotations.ReaderNotebookSheet
@@ -366,11 +377,15 @@ fun ReaderScreen(
             }
         }
 
+        val reducedMotion = MythosThemeDefaults.reducedMotion
+        val enterMs = if (reducedMotion) 0 else MythosMotion.STANDARD_MS
+        val exitMs = if (reducedMotion) 0 else MythosMotion.EXIT_MS
+
         // Top Reader Overlay (rounded square controls + book title & chapter subtitle)
         AnimatedVisibility(
             visible = showChrome && !showAudiobookOverlay && !showManageVoices,
-            enter = fadeIn() + slideInVertically { -it / 2 },
-            exit = fadeOut() + slideOutVertically { -it / 2 },
+            enter = fadeIn(tween(enterMs)) + slideInVertically(tween(enterMs)) { if (reducedMotion) 0 else -it / 2 },
+            exit = fadeOut(tween(exitMs)) + slideOutVertically(tween(exitMs)) { if (reducedMotion) 0 else -it / 2 },
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
             Surface(
@@ -383,9 +398,9 @@ fun ReaderScreen(
                     modifier = Modifier
                         .statusBarsPadding()
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     ReaderTopSquareButton(
                         onClick = onClose,
@@ -468,8 +483,8 @@ fun ReaderScreen(
         ) {
             AnimatedVisibility(
                 visible = narratorState.isActive && !showAudiobookOverlay && !showManageVoices,
-                enter = fadeIn() + slideInVertically { it },
-                exit = fadeOut() + slideOutVertically { it },
+                enter = fadeIn(tween(enterMs)) + slideInVertically(tween(enterMs)) { if (reducedMotion) 0 else it },
+                exit = fadeOut(tween(exitMs)) + slideOutVertically(tween(exitMs)) { if (reducedMotion) 0 else it },
             ) {
                 AudiobookMiniPlayerBar(
                     state = narratorState,
@@ -488,13 +503,14 @@ fun ReaderScreen(
 
             AnimatedVisibility(
                 visible = showChrome && !showAudiobookOverlay && !showManageVoices,
-                enter = fadeIn() + slideInVertically { it / 2 },
-                exit = fadeOut() + slideOutVertically { it / 2 },
+                enter = fadeIn(tween(enterMs)) + slideInVertically(tween(enterMs)) { if (reducedMotion) 0 else it / 2 },
+                exit = fadeOut(tween(exitMs)) + slideOutVertically(tween(exitMs)) { if (reducedMotion) 0 else it / 2 },
             ) {
                 Surface(
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
                     tonalElevation = 6.dp,
                     shadowElevation = 8.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -502,7 +518,7 @@ fun ReaderScreen(
                         modifier = Modifier
                             .navigationBarsPadding()
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                     ) {
                         // Row 1: Prev Chapter | % | Interactive Progress Scrubber | Chapter Title | Next Chapter
                         val displayPct = if (isScrubbing) {
@@ -523,21 +539,20 @@ fun ReaderScreen(
                             IconButton(
                                 onClick = viewModel::jumpToPrevChapter,
                                 enabled = state.canGoPrevChapter,
-                                modifier = Modifier.size(34.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.SkipPrevious,
                                     contentDescription = if (hasChapters) "Previous chapter" else "Previous page",
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(22.dp),
                                 )
                             }
 
                             Text(
                                 text = "$displayPct%",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelLarge.tabularFigures(),
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.width(40.dp),
+                                modifier = Modifier.width(42.dp),
                             )
 
                             if (hasScrubber) {
@@ -562,12 +577,11 @@ fun ReaderScreen(
                             IconButton(
                                 onClick = viewModel::jumpToNextChapter,
                                 enabled = state.canGoNextChapter,
-                                modifier = Modifier.size(34.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.SkipNext,
                                     contentDescription = if (hasChapters) "Next chapter" else "Next page",
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(22.dp),
                                 )
                             }
                         }
@@ -583,7 +597,7 @@ fun ReaderScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable(enabled = hasChapters) { showTocSheet = true }
-                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
                             )
                         }
 
@@ -638,8 +652,8 @@ fun ReaderScreen(
         // Full-Screen Audiobook Listen Mode with Synced Transcript
         AnimatedVisibility(
             visible = showAudiobookOverlay && narratorState.isActive && !showManageVoices,
-            enter = fadeIn() + slideInVertically { it / 6 },
-            exit = fadeOut() + slideOutVertically { it / 6 },
+            enter = fadeIn(tween(enterMs)) + slideInVertically(tween(enterMs)) { if (reducedMotion) 0 else it / 6 },
+            exit = fadeOut(tween(exitMs)) + slideOutVertically(tween(exitMs)) { if (reducedMotion) 0 else it / 6 },
         ) {
             AudiobookListenOverlay(
                 book = state.book,
@@ -673,8 +687,8 @@ fun ReaderScreen(
         // Full-Screen Manage Voices Overlay (Downloadable Offline Neural Voices + Device Voices)
         AnimatedVisibility(
             visible = showManageVoices,
-            enter = fadeIn() + slideInVertically { it / 8 },
-            exit = fadeOut() + slideOutVertically { it / 8 },
+            enter = fadeIn(tween(enterMs)) + slideInVertically(tween(enterMs)) { if (reducedMotion) 0 else it / 8 },
+            exit = fadeOut(tween(exitMs)) + slideOutVertically(tween(exitMs)) { if (reducedMotion) 0 else it / 8 },
         ) {
             ManageVoicesOverlay(
                 voiceRepository = viewModel.voiceModelRepository,
@@ -706,15 +720,72 @@ fun ReaderScreen(
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Text("Reader Appearance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "Reader Appearance",
+                    style = MaterialTheme.typography.titleLarge,
+                )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     ReaderTheme.entries.forEach { t ->
-                        FilterChip(
-                            selected = state.theme == t,
+                        val isSelected = state.theme == t
+                        val bgColor = Color(t.bgArgb)
+                        val fgColor = Color(t.fgArgb)
+                        Surface(
                             onClick = { viewModel.setTheme(t) },
-                            label = { Text(t.label) },
-                        )
+                            shape = RoundedCornerShape(14.dp),
+                            color = bgColor,
+                            border = BorderStroke(
+                                width = if (isSelected) 2.5.dp else 1.dp,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                },
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 68.dp)
+                                .semantics { selected = isSelected },
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        text = "Aa",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontFamily = FontFamily.Serif,
+                                            fontWeight = FontWeight.Bold,
+                                        ),
+                                        color = fgColor,
+                                    )
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = fgColor,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = t.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = fgColor.copy(alpha = 0.88f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -724,22 +795,48 @@ fun ReaderScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Font Size: ${state.fontSizeSp} sp", style = MaterialTheme.typography.bodyMedium)
+                        Column {
+                            Text(
+                                text = "Font Size",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "${state.fontSizeSp} sp",
+                                style = MaterialTheme.typography.labelMedium.tabularFigures(),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { viewModel.adjustFontSize(-2) }) { Text("A-") }
-                            OutlinedButton(onClick = { viewModel.adjustFontSize(2) }) { Text("A+") }
+                            OutlinedButton(
+                                onClick = { viewModel.adjustFontSize(-2) },
+                                modifier = Modifier.defaultMinSize(minWidth = 56.dp, minHeight = 48.dp),
+                            ) {
+                                Text("A−", fontWeight = FontWeight.SemiBold)
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.adjustFontSize(2) },
+                                modifier = Modifier.defaultMinSize(minWidth = 56.dp, minHeight = 48.dp),
+                            ) {
+                                Text("A+", fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
 
                 if (isReflowableBookFormat(state.file?.format)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Continuous Scroll", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = "Continuous Scroll",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                            )
                             Text(
                                 "Scroll continuously instead of turning pages",
                                 style = MaterialTheme.typography.bodySmall,
@@ -754,12 +851,17 @@ fun ReaderScreen(
                 }
 
                 if (state.file?.format?.lowercase() == "cbz") {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Right-to-Left (Manga)", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "Right-to-Left (Manga)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
                         Switch(checked = state.comicRtl, onCheckedChange = { viewModel.toggleComicRtl() })
                     }
                 }
@@ -841,15 +943,22 @@ private fun ReaderTopSquareButton(
     onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-        modifier = Modifier.size(40.dp),
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minWidth = MythosSpacing.touchTarget, minHeight = MythosSpacing.touchTarget)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            content()
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+            modifier = Modifier.size(42.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                content()
+            }
         }
     }
 }
