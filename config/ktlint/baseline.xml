@@ -2853,39 +2853,39 @@
         <error line="313" column="61" source="standard:function-signature" />
         <error line="323" column="49" source="standard:multiline-expression-wrapping" />
         <error line="323" column="49" source="standard:function-signature" />
-        <error line="396" column="22" source="standard:function-signature" />
-        <error line="396" column="32" source="standard:function-signature" />
-        <error line="396" column="58" source="standard:function-signature" />
-        <error line="398" column="26" source="standard:function-signature" />
-        <error line="398" column="40" source="standard:function-signature" />
-        <error line="398" column="59" source="standard:function-signature" />
-        <error line="398" column="97" source="standard:function-signature" />
-        <error line="406" column="28" source="standard:function-signature" />
-        <error line="406" column="38" source="standard:function-signature" />
-        <error line="406" column="52" source="standard:function-signature" />
-        <error line="406" column="69" source="standard:function-signature" />
-        <error line="406" column="72" source="standard:function-signature" />
-        <error line="409" column="24" source="standard:function-signature" />
-        <error line="409" column="38" source="standard:function-signature" />
-        <error line="409" column="54" source="standard:function-signature" />
-        <error line="409" column="69" source="standard:function-signature" />
-        <error line="409" column="72" source="standard:function-signature" />
-        <error line="412" column="45" source="standard:multiline-expression-wrapping" />
-        <error line="412" column="45" source="standard:function-signature" />
-        <error line="417" column="38" source="standard:function-signature" />
-        <error line="417" column="48" source="standard:function-signature" />
-        <error line="417" column="67" source="standard:function-signature" />
-        <error line="417" column="89" source="standard:function-signature" />
-        <error line="417" column="93" source="standard:multiline-expression-wrapping" />
-        <error line="417" column="93" source="standard:function-signature" />
-        <error line="417" column="93" source="standard:string-template-indent" />
-        <error line="420" column="1" source="standard:indent" />
-        <error line="420" column="5" source="standard:string-template-indent" />
-        <error line="431" column="1" source="standard:indent" />
-        <error line="431" column="5" source="standard:string-template-indent" />
-        <error line="433" column="29" source="standard:function-signature" />
-        <error line="433" column="43" source="standard:function-signature" />
-        <error line="433" column="58" source="standard:function-signature" />
+        <error line="394" column="22" source="standard:function-signature" />
+        <error line="394" column="32" source="standard:function-signature" />
+        <error line="394" column="58" source="standard:function-signature" />
+        <error line="396" column="26" source="standard:function-signature" />
+        <error line="396" column="40" source="standard:function-signature" />
+        <error line="396" column="59" source="standard:function-signature" />
+        <error line="396" column="97" source="standard:function-signature" />
+        <error line="404" column="28" source="standard:function-signature" />
+        <error line="404" column="38" source="standard:function-signature" />
+        <error line="404" column="52" source="standard:function-signature" />
+        <error line="404" column="69" source="standard:function-signature" />
+        <error line="404" column="72" source="standard:function-signature" />
+        <error line="407" column="24" source="standard:function-signature" />
+        <error line="407" column="38" source="standard:function-signature" />
+        <error line="407" column="54" source="standard:function-signature" />
+        <error line="407" column="69" source="standard:function-signature" />
+        <error line="407" column="72" source="standard:function-signature" />
+        <error line="410" column="45" source="standard:multiline-expression-wrapping" />
+        <error line="410" column="45" source="standard:function-signature" />
+        <error line="415" column="38" source="standard:function-signature" />
+        <error line="415" column="48" source="standard:function-signature" />
+        <error line="415" column="67" source="standard:function-signature" />
+        <error line="415" column="89" source="standard:function-signature" />
+        <error line="415" column="93" source="standard:multiline-expression-wrapping" />
+        <error line="415" column="93" source="standard:function-signature" />
+        <error line="415" column="93" source="standard:string-template-indent" />
+        <error line="418" column="1" source="standard:indent" />
+        <error line="418" column="5" source="standard:string-template-indent" />
+        <error line="429" column="1" source="standard:indent" />
+        <error line="429" column="5" source="standard:string-template-indent" />
+        <error line="431" column="29" source="standard:function-signature" />
+        <error line="431" column="43" source="standard:function-signature" />
+        <error line="431" column="58" source="standard:function-signature" />
     </file>
     <file name="app/src/test/java/com/mythos/library/core/transfer/DownloadIntegrityTest.kt">
         <error line="13" column="1" source="standard:no-empty-first-line-in-class-body" />
@@ -5875,39 +5875,39 @@
         <error line="313" column="61" source="standard:function-signature" />
         <error line="323" column="49" source="standard:multiline-expression-wrapping" />
         <error line="323" column="49" source="standard:function-signature" />
-        <error line="396" column="22" source="standard:function-signature" />
-        <error line="396" column="32" source="standard:function-signature" />
-        <error line="396" column="58" source="standard:function-signature" />
-        <error line="398" column="26" source="standard:function-signature" />
-        <error line="398" column="40" source="standard:function-signature" />
-        <error line="398" column="59" source="standard:function-signature" />
-        <error line="398" column="97" source="standard:function-signature" />
-        <error line="406" column="28" source="standard:function-signature" />
-        <error line="406" column="38" source="standard:function-signature" />
-        <error line="406" column="52" source="standard:function-signature" />
-        <error line="406" column="69" source="standard:function-signature" />
-        <error line="406" column="72" source="standard:function-signature" />
-        <error line="409" column="24" source="standard:function-signature" />
-        <error line="409" column="38" source="standard:function-signature" />
-        <error line="409" column="54" source="standard:function-signature" />
-        <error line="409" column="69" source="standard:function-signature" />
-        <error line="409" column="72" source="standard:function-signature" />
-        <error line="412" column="45" source="standard:multiline-expression-wrapping" />
-        <error line="412" column="45" source="standard:function-signature" />
-        <error line="417" column="38" source="standard:function-signature" />
-        <error line="417" column="48" source="standard:function-signature" />
-        <error line="417" column="67" source="standard:function-signature" />
-        <error line="417" column="89" source="standard:function-signature" />
-        <error line="417" column="93" source="standard:multiline-expression-wrapping" />
-        <error line="417" column="93" source="standard:function-signature" />
-        <error line="417" column="93" source="standard:string-template-indent" />
-        <error line="420" column="1" source="standard:indent" />
-        <error line="420" column="5" source="standard:string-template-indent" />
-        <error line="431" column="1" source="standard:indent" />
-        <error line="431" column="5" source="standard:string-template-indent" />
-        <error line="433" column="29" source="standard:function-signature" />
-        <error line="433" column="43" source="standard:function-signature" />
-        <error line="433" column="58" source="standard:function-signature" />
+        <error line="394" column="22" source="standard:function-signature" />
+        <error line="394" column="32" source="standard:function-signature" />
+        <error line="394" column="58" source="standard:function-signature" />
+        <error line="396" column="26" source="standard:function-signature" />
+        <error line="396" column="40" source="standard:function-signature" />
+        <error line="396" column="59" source="standard:function-signature" />
+        <error line="396" column="97" source="standard:function-signature" />
+        <error line="404" column="28" source="standard:function-signature" />
+        <error line="404" column="38" source="standard:function-signature" />
+        <error line="404" column="52" source="standard:function-signature" />
+        <error line="404" column="69" source="standard:function-signature" />
+        <error line="404" column="72" source="standard:function-signature" />
+        <error line="407" column="24" source="standard:function-signature" />
+        <error line="407" column="38" source="standard:function-signature" />
+        <error line="407" column="54" source="standard:function-signature" />
+        <error line="407" column="69" source="standard:function-signature" />
+        <error line="407" column="72" source="standard:function-signature" />
+        <error line="410" column="45" source="standard:multiline-expression-wrapping" />
+        <error line="410" column="45" source="standard:function-signature" />
+        <error line="415" column="38" source="standard:function-signature" />
+        <error line="415" column="48" source="standard:function-signature" />
+        <error line="415" column="67" source="standard:function-signature" />
+        <error line="415" column="89" source="standard:function-signature" />
+        <error line="415" column="93" source="standard:multiline-expression-wrapping" />
+        <error line="415" column="93" source="standard:function-signature" />
+        <error line="415" column="93" source="standard:string-template-indent" />
+        <error line="418" column="1" source="standard:indent" />
+        <error line="418" column="5" source="standard:string-template-indent" />
+        <error line="429" column="1" source="standard:indent" />
+        <error line="429" column="5" source="standard:string-template-indent" />
+        <error line="431" column="29" source="standard:function-signature" />
+        <error line="431" column="43" source="standard:function-signature" />
+        <error line="431" column="58" source="standard:function-signature" />
     </file>
     <file name="src/test/java/com/mythos/library/core/transfer/DownloadIntegrityTest.kt">
         <error line="13" column="1" source="standard:no-empty-first-line-in-class-body" />

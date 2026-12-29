@@ -364,13 +364,11 @@ class SyncManagerTest {
                     userAgent = "MythosAndroid/test",
                     statusTracker = ServerStatusTracker(),
                 )
-            val coldClient =
-                OkHttpClient.Builder()
-                    .addInterceptor(coldInterceptor)
-                    .build()
+            val coldClient = OkHttpClient.Builder().addInterceptor(coldInterceptor).build()
             val converter = json.asConverterFactory("application/json".toMediaType())
             val coldApi =
-                Retrofit.Builder()
+                Retrofit
+                    .Builder()
                     .baseUrl(MythosApiInterceptor.PLACEHOLDER_BASE_URL)
                     .client(coldClient)
                     .addConverterFactory(converter)
