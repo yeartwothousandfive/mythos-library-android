@@ -1,7 +1,7 @@
 # Future Fixes & Improvements — Phased Backlog
 
-Source: full static audit of Mythos Library Android on 2026-12-23, against `HEAD 833b50a`.
-Every item below was verified by re-reading the cited code. Nothing in this file has been implemented yet.
+Source: full static audits of Mythos Library Android on 2026-12-23 (`HEAD 833b50a`) and
+2026-12-29 (`HEAD 7288b3a`). Every item below was verified by re-reading the cited code.
 
 Update the checkboxes and the status table as work lands. One line per item: ID, what to do,
 evidence, effort (S/M/L), and the test that proves it.
@@ -26,7 +26,7 @@ evidence, effort (S/M/L), and the test that proves it.
    against normal books (existing fixtures) as well as bomb/truncated fixtures.
 7. **Large refactors never mix with behavior changes.** Phase 8 is structure-only: same behavior
    before and after, verified by the Phase 0 tests.
-8. **Every phase exits green** on the CI gate: `./gradlew lintDebug testDebugUnitTest assembleDebug`
+8. **Every phase exits green** on the CI gate: `./gradlew ktlintCheck lintDebug testDebugUnitTest assembleDebug`
    (plus `testReleaseUnitTest assembleRelease` for phases touching minification/signing paths).
 9. **Release flow unchanged:** fixes are committed to `main` as they land; version tags follow the
    existing release policy (a phase may span several tags).
@@ -40,13 +40,13 @@ evidence, effort (S/M/L), and the test that proves it.
 | Phase | Theme | Runtime risk | Depends on | Status |
 |-------|-------|--------------|------------|--------|
 | 0 | Verification baseline, docs & hygiene | None (tests/docs only) | — | Done |
-| 1 | Sync data-integrity guards | Low (prevents data loss) | 0 | Not started |
+| 1 | Sync data-integrity guards & cold-start auth hydration | Low (prevents data loss) | 0 | Done |
 | 2 | Sync protocol hardening & outbox coalescing | Medium (needs server contract check) | 0, 1 | Not started |
-| 3 | Transfer & parser crash/data-loss fixes | Low (local only) | 0 | Not started |
-| 4 | Reader lifecycle correctness & memory release | Medium (state machine) | 0 | Not started |
+| 3 | Transfer, PDF/CBZ, TTS download & parser crash/data-loss fixes | Low (local only) | 0 | Not started |
+| 4 | Reader, Narrator JNI & Activity lifecycle correctness | Medium (state machine) | 0 | Not started |
 | 5 | Security hardening | Low-Medium (host pinning first) | 0 | Not started |
 | 6 | Annotation data safety | Medium (destructive cleanup) | 0, 5 | Not started |
-| 7 | Performance quick wins | Low (UI/perf only) | 0 | Not started |
+| 7 | Performance & UI quick wins | Low (UI/perf only) | 0 | Not started |
 | 8 | Architecture consolidation | Medium (large diffs, no behavior change) | 0–7 recommended | Not started |
 | 9 | Direction features | Low (additive, server-first) | 0, server API | Not started |
 
@@ -104,37 +104,48 @@ dependencies. The only build-affecting change is DEBT-03; confirm a release buil
 
 ---
 
-## Phase 1 — Sync data-integrity guards
+## Phase 1 — Sync data-integrity guards & cold-start auth hydration
 
-**Goal:** stop sync from silently discarding local reading progress and corrupting the outbox order.
+**Goal:** stop sync from silently discarding local reading progress, failing on ≥1,000 books,
+replaying concurrent outbox mutations, or failing in cold background WorkManager processes.
 No API contract changes.
 
-**Deployment safety:** behavior changes only remove data loss; well-formed responses behave the same.
-All three items are covered by the Phase 0 SyncManager tests.
+**Deployment safety:** behavior changes only remove data loss and cold-process failures;
+well-formed responses behave the same. All four items are covered by SyncManager / worker tests.
 
 ### Tasks
 
-- [ ] **COR-01** Snapshot existing progress timestamps *before* the book upsert (or replace the REPLACE
-      upsert with an UPDATE-then-INSERT upsert that does not delete the parent row), so the 409 filter
-      actually sees local rows. Evidence: `SyncManager.kt:133-146`, `MythosDao.kt:78-79`,
-      `Entities.kt:63-83`. Effort M, risk MED. Test: newer local progress survives an older server payload.
-- [ ] **COR-10** Chunk `deleteBooksNotIn` IDs into batches (≤900) or stage IDs in a temp table.
-      Evidence: `MythosDao.kt:114-115`, `SyncManager.kt:130`. Effort S. Test with a 1,500-ID list.
-- [ ] **COR-04** Serialize `drainOutbox` (Mutex/single-flight) and guard `syncNow` against overlap.
-      Evidence: `SyncManager.kt:219-296,233-237`, `MainShellScreen.kt:278-280`. Effort S. Test: two
-      concurrent drains never send the same mutation twice.
+- [x] **COR-01** Replace `OnConflictStrategy.REPLACE` book upsert with `@Upsert` (or UPDATE-then-INSERT)
+      that does not delete the parent row and cascade-wipe `reading_progress` / `book_files`, and snapshot
+      existing progress before upserting so `shouldOverwriteProgress` sees local rows. Evidence:
+      `SyncManager.kt:133-146`, `MythosDao.kt:78-79`, `Entities.kt:40-83`. Effort M, risk MED.
+      Test: newer local progress and local `book_files` survive an older server payload.
+- [x] **COR-10** Delete missing books without exceeding SQLite's 999-parameter limit (query local IDs,
+      compute diff in Kotlin, and delete removed IDs in chunks ≤900). Evidence:
+      `MythosDao.kt:114-115`, `SyncManager.kt:130`. Effort S. Test with a 1,500-ID list.
+- [x] **COR-04** Serialize `drainOutbox` (Mutex/single-flight) and guard `syncNow` against overlap.
+      Evidence: `SyncManager.kt:101-193,219-296,233-237`, `MainShellScreen.kt:278-280`. Effort S.
+      Test: two concurrent drains never send the same mutation twice; overlapping `syncNow` calls serialize.
+- [x] **COR-13** Hydrate `SecureAuthStore` (`authStore.currentSession()`) before making `@ApiClient`
+      calls in cold-process background paths (`SyncManager.drainOutbox()`, `DownloadBookWorker`,
+      `UploadBookWorker`) so background WorkManager runs after process death never fail with empty
+      `snapshotServerUrl()`/`snapshotBearerToken()` or delete queued uploads. Evidence:
+      `SecureAuthStore.kt:50-100`, `NetworkModule.kt:328-331`, `SyncManager.kt:219-234,333-340`,
+      `TransferWorkers.kt:341-366,522-553,644-646`. Effort S. Test: cold `SecureAuthStore` (uncollected
+      `sessionFlow`) + `drainOutbox()` hydrates credentials and sends Bearer auth.
 
 ### Exit criteria
 - A newer local progress row is never overwritten by an older server snapshot.
 - Sync succeeds with >999 books.
-- Concurrent drain test passes.
+- Concurrent drain and `syncNow` tests pass.
+- Cold-process `drainOutbox()` and transfer workers hydrate credentials from DataStore before API calls.
 
 ---
 
 ## Phase 2 — Sync protocol hardening & outbox coalescing
 
-**Goal:** make a malformed/partial sync response non-destructive and stop losing the newest queued
-position on conflicts.
+**Goal:** make a malformed/partial sync response non-destructive, stop losing the newest queued
+position on conflicts, and eliminate infinite poison-pill outbox retries.
 
 **Deployment safety:** requires confirming the deployed server always sends `ok`, `full_sync` and
 `existing_book_ids`. The guards default to *skip the destructive branch*, which is backward compatible
@@ -153,17 +164,23 @@ existing 409 semantics but rebases once.
 - [ ] **PERF-08** Collapse outbox rows per (type, entityId) keeping the newest, and delete superseded IDs
       in one statement after success. Evidence: `SyncManager.kt:220-293`. Effort M. Test: N offline edits
       produce 1 request per entity.
+- [ ] **COR-14** Prevent poison-pill outbox loops: drop terminal 4xx client errors (400/404/422) and
+      malformed `payloadJson` after logging, persist `retryCount`/`lastError` on transient failures with
+      a retry cap, and stop `ReaderViewModel.persistProgress` from queueing terminal 4xx responses.
+      Evidence: `SyncManager.kt:227-295`, `ReaderViewModel.kt:849-853`. Effort S. Test: 404/422 and
+      corrupt JSON rows are dropped and do not wedge `SyncOutboxWorker`.
 
 ### Exit criteria
 - A 200 response with `ok:false` or missing fields changes nothing locally.
 - Queued progress converges to the newest position after reconnect.
+- Terminal 4xx or corrupt outbox rows cannot loop forever.
 
 ---
 
-## Phase 3 — Transfer & parser crash/data-loss fixes
+## Phase 3 — Transfer, PDF/CBZ, TTS download & parser crash/data-loss fixes
 
-**Goal:** transient failures become retryable, downloads cannot delete each other's temp files, and
-hostile book files cannot OOM or overflow the stack.
+**Goal:** transient failures become retryable, downloads cannot delete each other's temp files,
+PDF/CBZ/TTS media resources cannot race or leak, and hostile book files cannot OOM or overflow the stack.
 
 **Deployment safety:** all changes are local to transfer/parser code; size caps and recursion guards
 only affect pathological input. Run the normal-book fixtures plus the new bomb/deep-nesting fixtures.
@@ -172,57 +189,100 @@ only affect pathological input. Run the normal-book fixtures plus the new bomb/d
 
 - [ ] **COR-06** Map `IOException`/HTTP 5xx to `Result.retry()` with backoff; keep `Result.failure()` for
       4xx/validation. Delete the staged upload file only after success or a definitive abort (not in
-      `finally`). Evidence: `TransferWorkers.kt:489-507,645-656`. Effort S.
+      `finally`), and clean up partial `tempFile` on staging exception. Evidence:
+      `TransferWorkers.kt:155-177,479-497,635-646`. Effort S.
 - [ ] **COR-05** Use a per-attempt temp file (or refuse to start while a worker is active), cancel unique
       work in `removeLocalDownload`, and rethrow `CancellationException` instead of writing FAILED.
-      Evidence: `TransferWorkers.kt:115-119,353-354,489-507`, `BookDetailScreen.kt:399-451`. Effort S.
-- [ ] **SEC-02 / COR-11** Read archive entries through a bounded stream (per-entry and per-book budget),
-      cap cached chapter text, and add a decompression-ratio ceiling for MOBI/HUFF. Evidence:
-      `ReaderEngines.kt:482,541`, `EpubParser.kt:117-118`, `MobiParser.kt:114-121`. Effort M.
-      Test: high-ratio zip fixture aborts gracefully; normal books still open.
-- [ ] **SEC-05** Depth/cycle guards: iterative DOM walk or depth cap in `HtmlBlockParser`, visited/depth
-      guard in HUFF decompression before marking entries, CSS nesting limit. Evidence:
-      `HtmlBlockParser.kt:83-97,196,209`, `MobiParser.kt:250-284`, `SimpleCss.kt:65-73`. Effort S.
+      Evidence: `TransferWorkers.kt:115-119,353-354,479-497`, `BookDetailScreen.kt:399-451`. Effort S.
+- [ ] **SEC-02 / COR-11** Read archive entries through a bounded stream (ignoring spoofable `ZipEntry.size`;
+      per-entry and per-book budget), cap cached chapter text, and add decompression/allocation ceilings in
+      `MobiParser`: `MAX_RECORD_BYTES`, `MAX_TOTAL_TEXT_BYTES`, `MAX_SECTION_BYTES`, `tagxLength` bounds
+      before `ArrayList` allocation (`MobiParser.kt:322-325`), `loadKf8Text` `totalFragLen` cap
+      (`MobiParser.kt:735-741`), `setupHuffCdic` `j * 2 + 2 <= data.size` & `codeLength` bounds
+      (`MobiParser.kt:234-240`), `decompressPalmDoc` `Int`-overflow guard (`MobiParser.kt:158-160`), and
+      `parseHeader` size checks (`MobiParser.kt:988-1025`). Evidence: `ReaderEngines.kt:480-485,541`,
+      `EpubParser.kt:114-119`, `MobiParser.kt:97-122,153-195,234-284,322-325,735-741,988-1025`. Effort M.
+      Test: high-ratio zip and crafted MOBI/KF8 fixtures abort gracefully; normal books still open.
+- [ ] **SEC-05** Depth/cycle guards & close safety: iterative DOM walk or depth cap in `HtmlBlockParser`,
+      visited/depth guard in HUFF decompression and `readKf8Toc` cyclic `parent` walk (`MobiParser.kt:793-809`),
+      CSS `@media`/`@supports` nesting limit (`SimpleCss.kt:65-73`), and `@Synchronized` + `closed` flag in
+      `MobiParser.close()` plus `runCatching` on `mobi-flow:` (`MobiParser.kt:61-63,877-892`). Effort S.
+- [ ] **COR-15** Fix `PdfBookReaderView` / `CbzBookReaderView` resource safety: guard `page.width > 0`
+      and cap `targetHeight` (`<= 2048`/`4096`), track `ParcelFileDescriptor`/`PdfRenderer`/`ZipFile` in
+      `AtomicReference` to close on `LaunchedEffect` cancellation, and serialize `PdfRenderer.close()`
+      with `renderMutex` + closed flag. Evidence: `ReaderEngines.kt:198-227,301-321,388-425`. Effort S.
+- [ ] **COR-16** Fix `VoiceModelRepository` download/playback reliability: claim `activeDownloads`
+      atomically (`putIfAbsent` + `remove(voiceId, job)`), cancel the OkHttp `Call` on coroutine cancel,
+      `join()` cancelled install in `removeVoice()` before `deleteRecursively()`, cap `.tar.bz2`/`.mp3`
+      download bytes and `VoiceArchiveExtractor` entry count, leave `AudioTrack`/`MediaPlayer` `release()`
+      to owning coroutine `finally` blocks, and surface `MediaPlayer` errors via `resumeWithException`.
+      Evidence: `VoiceModelRepository.kt:178-305,348-466`, `VoiceArchiveExtractor.kt:42-78`. Effort M.
 - [ ] **PERF-06 / COR** Never retry chapter pagination on the main thread: retry on `Dispatchers.Default`
       with a fresh measurer, or surface the error. Evidence: `EpubMobiReader.kt:770-790`. Effort S.
 
 ### Exit criteria
 - Dropped connection → download retries and succeeds.
 - Failed upload keeps the staged file.
-- Zip-bomb and deep-nesting fixtures fail gracefully (no OOM, no StackOverflow).
+- Zip-bomb, crafted MOBI/KF8, extreme-aspect PDF, and deep-nesting fixtures fail gracefully (no OOM, no StackOverflow).
 - Normal book fixtures still open.
 
 ---
 
-## Phase 4 — Reader lifecycle correctness & memory release
+## Phase 4 — Reader, Narrator JNI & Activity lifecycle correctness
 
-**Goal:** reader sessions survive rotation and overlapping loads, and book memory is released when the
-reader closes.
+**Goal:** eliminate Sherpa-ONNX JNI crashes and TTS leaks, make reader and book-detail navigation
+respect Android Back and config changes, and release book memory on close.
 
-**Deployment safety:** behavior for a normal single session is unchanged; these fixes only affect
-re-entry/rotation/dispose paths. Add a manual QA checklist (rotate, fast back-and-forth, audiobook) per PR.
+**Deployment safety:** behavior for a normal single session is unchanged; these fixes eliminate
+native crashes, Back-exit bugs, and rotation/re-entry races. Add a manual QA checklist (rotate,
+fast back-and-forth, Back gesture, audiobook voice switch) per PR.
 
 ### Tasks
 
-- [ ] **COR-08** Track and cancel the whole `load()` coroutine (and its annotation collector) so only the
-      newest session can update `_uiState`. Evidence: `ReaderViewModel.kt:168-251`, `ReaderScreen.kt:131-136`. Effort S.
+- [ ] **COR-17** Eliminate Sherpa-ONNX `OfflineTts` native use-after-free (`SIGSEGV`) in
+      `NarratorController`: keep `ensurePiperTts()` + `tts.generate()` inside a single `piperMutex.withLock`
+      block with a `@Volatile released` flag, and run `free()` under `piperMutex` on an independent
+      cleanup scope so `releaseNativeTtsEngines()` and voice switching never free a handle mid-inference.
+      Evidence: `NarratorController.kt:679-685,700-706,791-810,911-920`. Effort S-M.
+- [ ] **COR-18** Fix `TtsAudioSupport.initSystemTextToSpeech()` to call `cont.resumeWithException(IOException(...))`
+      instead of `cont.cancel(IOException(...))` so Android TTS init failures enter caller error handlers
+      instead of rethrowing `CancellationException`, leaking AudioFocus/`BroadcastReceiver`, and wedging UI.
+      Evidence: `TtsAudioSupport.kt:122-130`, `NarratorController.kt:636-651`, `VoiceModelRepository.kt:335-340`.
+      Effort S. Test: failed TTS init releases focus/receiver and surfaces error state.
+- [ ] **COR-19** Track `NarratorController` chapter-load coroutines (`openAtLocator`, `previousChapter`,
+      `nextChapter`, `jumpToChapter`) in a single cancellable `chapterLoadJob` (cancelled in `stopAndClose()`
+      and `detachBook()`, re-verifying `bookSource === source`), and clear `isPreparing = false` on empty-text
+      error returns. Evidence: `NarratorController.kt:145-215,316-355`. Effort S.
+- [ ] **COR-08** Track and cancel the whole `load()` coroutine (and its annotation collector + background
+      refresh) so only the newest session can update `_uiState`. Evidence: `ReaderViewModel.kt:168-252`,
+      `ReaderScreen.kt:131-136`. Effort S.
 - [ ] **COR-09** Move teardown to `onCleared`/explicit close; `onReaderDisposed` should only flush progress.
       Evidence: `ReaderScreen.kt:138-142`, `ReaderViewModel.kt:163-166`. Effort M, risk MED.
       QA: rotate during narration → narration continues; reopen at the latest position.
-- [ ] **PERF-02a** Clear `NarratorController.bookSource` and `loadedBookContent` on reader dispose.
+- [ ] **PERF-02a** Clear `NarratorController.bookSource` and `loadedBookContent` on reader close.
       Evidence: `NarratorController.kt:77,136-139`, `ReaderViewModel.kt:154,163-166`. Effort S.
+- [ ] **COR-20** Navigation & Activity/screen lifecycle fixes:
+      - Add `BackHandler(onBack = onBack)` in `BookDetailScreen` and close reader via `BackHandler` in
+        `ReaderScreen` when no sub-overlay is open (`BookDetailScreen.kt:192-263`, `ReaderScreen.kt:151-156`).
+      - Persist `MainActivity.incomingUploads` across config changes and hold splash screen until
+        `loadedSession != null` (`MainActivity.kt:46-58,107-113`).
+      - Guard `AuthViewModel.verifyServer()` with `isBusy` and clear stale `infoMessage` on login success;
+        distinguish `Loading` vs `NotFound` in `BookDetailScreen`; add `verticalScroll` to empty-state
+        `LibraryScreen` so `PullToRefreshBox` works (`AuthViewModel.kt:76-85,172`, `BookDetailScreen.kt:205-210`,
+        `LibraryScreen.kt:78-137`). Effort M.
 
 ### Exit criteria
-- Rotation does not stop narration or lose the last position.
-- No stale annotations/book state after fast navigation.
-- Closed reader releases the book graph.
+- Closing the reader or switching voices mid-synthesis never crashes natively.
+- System Back navigates back cleanly from Reader and Book Detail without exiting the app.
+- Rotation does not stop narration, lose shared upload intents, or lose the last position.
+- No stale annotations/book state after fast navigation; closed reader releases the book graph.
 
 ---
 
 ## Phase 5 — Security hardening
 
-**Goal:** credentials never leave the configured origin, incoming intents are constrained, downloaded
-models are verified, and logs are minimized.
+**Goal:** credentials never leave the configured origin, incoming intents and external MIME types are
+constrained, sign-out isolates server data, downloaded models are verified, and logs are minimized.
 
 **Deployment safety:** SEC-01 must keep same-host cover/paths working (test both cases). SEC-03 keeps
 `content://` shares working; only `file://` and ungranted URIs are rejected. SEC-06 fails closed only when
@@ -230,24 +290,42 @@ a hash is configured. SEC-04 only reduces log content.
 
 ### Tasks
 
-- [ ] **SEC-01** Attach the Bearer only when the resolved URL origin equals the configured server origin
-      (or the placeholder rewrite path); route cross-host image/transfer URLs through the Storage client.
-      Evidence: `NetworkModule.kt:111,136-140,187-190`, `MythosApp.kt:55`, `SharedComponents.kt:43-44`.
-      Effort S. Test: absolute URL to a second MockWebServer host gets no `Authorization`.
+- [ ] **SEC-01** Attach the Bearer only when the resolved URL origin `(scheme, host, port)` equals the
+      configured server origin (or the placeholder rewrite path), and only trigger 401 session revocation
+      for configured-server origins; omit `Accept: application/json` for Coil image requests and route
+      cross-host image/transfer URLs without Bearer. Evidence: `NetworkModule.kt:140-171,216-219`,
+      `MythosApp.kt:52-56`, `SharedComponents.kt:41-48`, `TransferWorkers.kt:372-378,610-611`. Effort S.
+      Test: absolute URL to a second MockWebServer host gets no `Authorization` and its 401 does not revoke session.
 - [ ] **SEC-03** Drop the `file` scheme from VIEW filters; reject non-`content` URIs and missing read
-      grants; cap staged bytes; stage only after user confirmation. Evidence: `AndroidManifest.xml:85-86`,
-      `IncomingUploadSupport.kt:150-185`, `TransferWorkers.kt:160-171`, `MainShellScreen.kt:282-287`. Effort S.
+      grants; cap staged bytes & URI count; stage only after user confirmation. Evidence:
+      `AndroidManifest.xml:43-196`, `IncomingUploadSupport.kt:150-185`, `TransferWorkers.kt:143-177`,
+      `MainShellScreen.kt:282-287`. Effort S.
 - [ ] **SEC-06** Pin a SHA-256 per TTS voice catalog entry and verify before extraction (fail closed);
       keep the download host fixed over HTTPS. Evidence: `VoiceModelRepository.kt:194-235`,
       `NarratorModels.kt:36-37`. Effort S. Test in `NarratorEngineTest`.
+- [ ] **SEC-07** Gate `signOut()` behind `ConfirmActionDialog` (highlighting pending offline mutations),
+      clean up staged uploads on sign-out, and wipe local Room tables, `lastSyncUtc`, and queued WorkManager
+      jobs when switching Mythos servers so Server A's outbox/cursor never leaks to Server B. Evidence:
+      `MainShellScreen.kt:194-230,371-373`. Effort S-M.
+- [ ] **SEC-08** Derive `ACTION_VIEW` external open MIME type from the validated `file.format` allowlist
+      instead of trusting server-supplied `BookFileEntity.mimeType`. Evidence: `BookDetailScreen.kt:428-437`,
+      `TransferWorkers.kt:213-232`. Effort S.
+- [ ] **SEC-09** Synchronize `KeystoreCrypto.getOrCreateKey()`, stop caching transient Keystore decrypt
+      failures permanently in `SecureAuthStore`, and align `normalizeServerUrl()` with
+      `network_security_config.xml` (reject `http://` in release builds; allow localhost cleartext only in
+      debug config). Evidence: `KeystoreCrypto.kt:34-50`, `SecureAuthStore.kt:62-79,184-208`,
+      `network_security_config.xml:1-5`. Effort S.
+- [ ] **SEC-10** Defense-in-depth `voiceId` allowlist/path-separator validation in `VoiceModelRepository.voiceDir()`
+      and `removeVoice()` before `deleteRecursively()`. Evidence: `VoiceModelRepository.kt:295,561`. Effort S.
 - [ ] **SEC-04** Log filenames as extension+size only; add generic header/JWT redaction with default-deny
       for `Authorization`/`*token*`; rotate/age out the log file; test with off-format secrets.
       Evidence: `AppLogger.kt:54-77,351-365,400-416`, `TransferWorkers.kt:180,210,547`. Effort S.
 
 ### Exit criteria
-- Token never reaches a second host (test).
+- Token never reaches a second host and external 401 never revokes session (test).
 - `file://` share is rejected (test); normal `content://` share still uploads.
-- Unverified voice archive is refused.
+- Switching servers wipes prior server Room/outbox/cursor state.
+- Unverified voice archive is refused; external open uses allowlisted MIME types.
 - Redaction tests with off-format secrets pass.
 
 ---
@@ -277,31 +355,48 @@ rows are gone. Keep a manual check that a normal library sync deletes nothing.
 
 ---
 
-## Phase 7 — Performance quick wins
+## Phase 7 — Performance & UI quick wins
 
-**Goal:** remove main-thread work and recomposition churn without functional change.
+**Goal:** remove main-thread work, Binder clipboard crashes, and recomposition churn without functional change.
 
 **Deployment safety:** each item is independent and can ship alone; UI changes need before/after
 screenshots and the normal-navigation QA pass. No item changes data semantics.
 
 ### Tasks
 
+- [ ] **PERF-09** Skip non-matching chapters in `HighlightAnchorEngine.resolveChapterHighlights()` without
+      touching `chapter.blocks` (inspect `sectionIndex` / CFI spine step / `chapterIndexForFraction` first)
+      so Compose highlight rendering never triggers synchronous main-thread EPUB ZIP I/O + Jsoup parsing.
+      Evidence: `HighlightAnchorEngine.kt:217-229`, `EpubMobiReader.kt:1062-1068,1530-1536`. Effort S.
+- [ ] **PERF-10** Cap `LogsScreen.copyLogsToClipboard()` to a safe Binder limit (~200 KB tail + truncation
+      note) wrapped in `runCatching` to prevent `TransactionTooLargeException` crashes, and move log
+      export/share coroutines out of `rememberCoroutineScope()` into `LogsViewModel`. Evidence:
+      `LogsScreen.kt:178-233`. Effort S.
 - [ ] **PERF-05** Bounded cache for `positionJson -> JsonObject`, reused by bookmark proximity and highlight resolution. Evidence: `AnnotationModels.kt:67-71`, `ReaderViewModel.kt:106-113`, `HighlightAnchorEngine.kt:217-229`. Effort S.
 - [ ] **PERF-07** Persist download progress at ~1 s or milestone percentages (always on completion/failure); drive the live bar from WorkManager progress or an in-memory flow. Evidence: `TransferWorkers.kt:416-450`, `MainShellScreen.kt:256-267`. Effort S.
 - [ ] **PERF-03** Render each notebook tab as its own `LazyColumn` with item keys. Evidence: `AnnotationComponents.kt:1105-1158`, `BookDetailScreen.kt:470-471`. Effort M.
 - [ ] **PERF-04** Replace the single giant `AnnotatedString` with a keyed `LazyColumn`, one styled entry per item. Evidence: `LogsScreen.kt:251-263,387-397,445-487`, `AppLogger.kt:124-130`. Effort M.
-- [ ] **PERF-01** Lazy MOBI/AZW3 chapters backed by per-section loaders; keep only the section table eager. Evidence: `MobiParser.kt:503-520,688-710,714`, `EpubParser.kt:57-76`. Effort M, risk MED (needs TEST-03 fixtures).
+- [ ] **PERF-01** Lazy MOBI/AZW3 chapters backed by per-section loaders; keep only the section table eager, binary-search `mobi6Filepos`, and pre-index `fid -> sectionIndex`. Evidence: `MobiParser.kt:503-520,541,688-710,714,905-910`, `EpubParser.kt:57-76`. Effort M, risk MED (needs TEST-03 fixtures).
 - [ ] **PERF-02b** LRU-bound `Chapter.cachedBlocks` (e.g. 16–32 chapters). Evidence: `BookModel.kt:135-180`. Effort M, risk MED.
+- [ ] **PERF-11** Remaining UI/Compose perf & polish: offload `File.exists()` in `BookDetailScreen` and
+      `walkTopDown()` in `NarratorController.resolveEffectiveVoice` from Main; switch `BookCoverArtwork`
+      from `SubcomposeAsyncImage` to `AsyncImage`; remove composition-time `HashMap` mutation & cap window
+      in `ContinuousScrollBookReader`; fix `DownloadsScreen` nested `Scaffold` double insets & confirm
+      offline file deletion; sort `HomeScreen` "Recently Added" by `createdAt`; preserve annotation editor
+      drafts across rotation; add missing `TextOverflow.Ellipsis` on single-line titles/filenames.
+      Evidence: `BookDetailScreen.kt:230,358-396`, `NarratorController.kt:446-455`, `LibraryComponents.kt:61-68`,
+      `EpubMobiReader.kt:1292,1417-1453`, `DownloadsScreen.kt:60-72,124-138`, `HomeScreen.kt:47`,
+      `AnnotationComponents.kt:278-321`. Effort M.
 
 ### Exit criteria
 - No functional diff; memory/CPU improvement measured or visibly verified.
-- Normal books open and page identically.
+- Normal books open and page identically; copying full logs never crashes Binder IPC.
 
 ---
 
 ## Phase 8 — Architecture consolidation
 
-**Goal:** reduce the 3–4-way duplication in the reader and annotation stacks.
+**Goal:** reduce the 3–4-way duplication in the reader and annotation stacks and split oversized files.
 
 **Deployment safety:** structure-only. Start only when Phase 0 tests exist and Phases 1–7 are done or
 explicitly deferred. Every PR must keep behavior identical and CI green; no feature work mixed in.
@@ -310,11 +405,19 @@ explicitly deferred. Every PR must keep behavior identical and CI green; no feat
 
 - [ ] **DEBT-01** Extract a shared `ReaderPagerHost` (jump handling, settled-page position emission,
       bitmap cache, selection host) parameterized by page source and position codec; move `ReaderHelpers`
-      into `reader/engine`; migrate PDF/CBZ → TXT → reflowable. Evidence: `EpubMobiReader.kt:156-160,662-1108,1254-1596`,
-      `ReaderEngines.kt:78-169,173-176,243-263,440-463`. Effort L, risk MED.
+      into `reader/engine`; migrate PDF/CBZ → TXT → reflowable; split `EpubMobiReader.kt` (1,664 LOC).
+      Evidence: `EpubMobiReader.kt:156-160,662-1108,1254-1596`, `ReaderEngines.kt:78-169,173-176,243-263,440-463`.
+      Effort L, risk MED.
 - [ ] **DEBT-02** One shared lazy `AnnotationList` and one `AnnotationMutationController` used by Reader,
-      MainShell and BookDetail ViewModels. Evidence: `AnnotationComponents.kt:786-1375`,
-      `ReaderViewModel.kt:550-578`, `AnnotationActionController.kt:123-142`. Effort L, risk MED.
+      MainShell and BookDetail ViewModels; split `AnnotationComponents.kt` (1,375 LOC). Evidence:
+      `AnnotationComponents.kt:786-1375`, `ReaderViewModel.kt:550-578`, `AnnotationActionController.kt:123-142`.
+      Effort L, risk MED.
+- [ ] **DEBT-04** Split oversized `MobiParser.kt` (1,116 LOC → compression, INDX, KF8) and
+      `NarratorController.kt` (1,044 LOC → `PiperSynthesizer`, `NarratorAudioFocus`); wire or delete
+      dead `BookContent.resolveInternalLink`; replace silent `catch (_: Throwable)` in
+      `ProgressSaveCoordinator.drainLoop` with `Exception` + logging hook; use `.update` and report all
+      errors in `MainShellViewModel.stageIncomingUploads`. Evidence: `MobiParser.kt`, `NarratorController.kt`,
+      `BookModel.kt:59-67`, `ProgressSaveCoordinator.kt:157-159`, `MainShellScreen.kt:165-182`. Effort M.
 
 ### Exit criteria
 - Reader and annotation behavior unchanged (QA checklist + tests).

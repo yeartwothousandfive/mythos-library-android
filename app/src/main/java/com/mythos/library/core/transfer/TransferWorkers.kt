@@ -26,6 +26,7 @@ import com.mythos.library.MythosApp
 import com.mythos.library.R
 import com.mythos.library.core.common.shortMessage
 import com.mythos.library.core.common.toHexString
+import com.mythos.library.core.crypto.SecureAuthStore
 import com.mythos.library.core.database.AnnotationEntity
 import com.mythos.library.core.database.BookFileEntity
 import com.mythos.library.core.database.DownloadEntity
@@ -333,6 +334,7 @@ class DownloadBookWorker @AssistedInject constructor(
     private val api: MythosApiService,
     @ApiClient private val apiClient: OkHttpClient,
     @StorageClient private val storageClient: OkHttpClient,
+    private val authStore: SecureAuthStore,
     private val dao: MythosDao,
     private val transferManager: TransferManager,
     private val logger: AppLogger,
@@ -362,6 +364,10 @@ class DownloadBookWorker @AssistedInject constructor(
 
         return withContext(Dispatchers.IO) {
             try {
+                if (!authStore.currentSession().isAuthenticated) {
+                    throw IllegalStateException("Sign in required to download.")
+                }
+
                 val sourceRes = api.fileSource(bookId, fileId)
                 val source = sourceRes.body()
                 if (!sourceRes.isSuccessful || source == null || source.url.isBlank()) {
@@ -515,6 +521,7 @@ class UploadBookWorker @AssistedInject constructor(
     private val api: MythosApiService,
     @ApiClient private val apiClient: OkHttpClient,
     @StorageClient private val storageClient: OkHttpClient,
+    private val authStore: SecureAuthStore,
     private val syncManager: SyncManager,
     private val logger: AppLogger,
 ) : CoroutineWorker(appContext, params) {
@@ -531,6 +538,11 @@ class UploadBookWorker @AssistedInject constructor(
                 "UploadBookWorker rejected invalid input (exists=${file.exists()}, filename='$filename', size=$sizeBytes)",
             )
             return Result.failure()
+        }
+
+        if (!authStore.currentSession().isAuthenticated) {
+            logger.w("Transfer", "UploadBookWorker skipped: not authenticated ('$filename')")
+            return Result.failure(Data.Builder().putString("error", "Sign in required to upload.").build())
         }
 
         val notifId = (filename.hashCode() and 0x7FFF) + 50_000

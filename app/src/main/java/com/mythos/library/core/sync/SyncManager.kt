@@ -27,6 +27,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -59,6 +61,9 @@ class SyncManager @Inject constructor(
 ) {
     private val _syncState = MutableStateFlow(SyncState())
     val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
+
+    private val syncMutex = Mutex()
+    private val outboxMutex = Mutex()
 
     private val progressSaveLock = Any()
     private var activeProgressSaves = 0
@@ -98,99 +103,113 @@ class SyncManager @Inject constructor(
         }
     }
 
-    suspend fun syncNow(forceFull: Boolean = false): Result<Unit> {
-        val session = authStore.currentSession()
-        if (!session.isAuthenticated) {
-            logger.w("Sync", "Sync skipped: not authenticated")
-            return Result.failure(IllegalStateException("Not authenticated"))
-        }
-
-        val since = if (forceFull) null else session.lastSyncUtc
-        _syncState.value = _syncState.value.copy(isSyncing = true, lastError = null)
-        logger.i("Sync", "Starting sync (forceFull=$forceFull, since=${since ?: "none"})")
-        return try {
-            awaitActiveProgressSaves()
-            drainOutbox()
-
-            val response = api.sync(since)
-            if (!response.isSuccessful) {
-                error("Sync failed (HTTP ${response.code()})")
+    suspend fun syncNow(forceFull: Boolean = false): Result<Unit> =
+        syncMutex.withLock {
+            val session = authStore.currentSession()
+            if (!session.isAuthenticated) {
+                logger.w("Sync", "Sync skipped: not authenticated")
+                return@withLock Result.failure(IllegalStateException("Not authenticated"))
             }
-            val payload = response.body() ?: error("Empty sync response")
 
-            val bookEntities = payload.books.map(SyncMappers::toBookEntity)
-            val fileEntities = payload.books.flatMap(SyncMappers::toBookFileEntities)
-            val progressEntities = payload.books.flatMap(SyncMappers::toProgressEntities)
-            val annotations = SyncMappers.toAnnotationEntities(payload.annotations)
+            val since = if (forceFull) null else session.lastSyncUtc
+            _syncState.value = _syncState.value.copy(isSyncing = true, lastError = null)
+            logger.i("Sync", "Starting sync (forceFull=$forceFull, since=${since ?: "none"})")
+            try {
+                awaitActiveProgressSaves()
+                drainOutbox()
 
-            db.withTransaction {
-                if (payload.existingBookIds.isEmpty()) {
-                    dao.clearAllBooks()
-                } else {
-                    dao.deleteBooksNotIn(payload.existingBookIds)
+                val response = api.sync(since)
+                if (!response.isSuccessful) {
+                    error("Sync failed (HTTP ${response.code()})")
                 }
+                val payload = response.body() ?: error("Empty sync response")
 
-                if (bookEntities.isNotEmpty()) dao.upsertBooks(bookEntities)
-                if (fileEntities.isNotEmpty()) dao.upsertBookFiles(fileEntities)
-                if (progressEntities.isNotEmpty()) {
-                    val existingByKey = dao.getAllProgress()
-                        .associate { (it.bookId to it.format) to it.updatedAt }
-                    val freshProgress = progressEntities.filter { incoming ->
-                        SyncMappers.shouldOverwriteProgress(
-                            existingUpdatedAt = existingByKey[incoming.bookId to incoming.format],
-                            incomingUpdatedAt = incoming.updatedAt,
-                        )
+                val bookEntities = payload.books.map(SyncMappers::toBookEntity)
+                val fileEntities = payload.books.flatMap(SyncMappers::toBookFileEntities)
+                val progressEntities = payload.books.flatMap(SyncMappers::toProgressEntities)
+                val annotations = SyncMappers.toAnnotationEntities(payload.annotations)
+
+                db.withTransaction {
+                    if (payload.existingBookIds.isEmpty()) {
+                        dao.clearAllBooks()
+                    } else {
+                        val keepIds = payload.existingBookIds.toHashSet()
+                        val staleIds = dao.listAllBookIds().filter { it !in keepIds }
+                        for (chunk in staleIds.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
+                            dao.deleteBooksByIds(chunk)
+                        }
                     }
-                    if (freshProgress.isNotEmpty()) {
-                        dao.upsertReadingProgress(freshProgress)
+
+                    val existingByKey =
+                        if (progressEntities.isNotEmpty()) {
+                            dao.getAllProgress().associate { (it.bookId to it.format) to it.updatedAt }
+                        } else {
+                            emptyMap()
+                        }
+
+                    if (bookEntities.isNotEmpty()) dao.upsertBooks(bookEntities)
+                    if (fileEntities.isNotEmpty()) dao.upsertBookFiles(fileEntities)
+                    if (progressEntities.isNotEmpty()) {
+                        val freshProgress =
+                            progressEntities.filter { incoming ->
+                                SyncMappers.shouldOverwriteProgress(
+                                    existingUpdatedAt = existingByKey[incoming.bookId to incoming.format],
+                                    incomingUpdatedAt = incoming.updatedAt,
+                                )
+                            }
+                        if (freshProgress.isNotEmpty()) {
+                            dao.upsertReadingProgress(freshProgress)
+                        }
                     }
+
+                    if (payload.fullSync) {
+                        dao.clearAnnotations()
+                    }
+                    if (annotations.isNotEmpty()) dao.upsertAnnotations(annotations)
+
+                    dao.clearCollections()
+                    dao.upsertCollections(payload.collections.map(SyncMappers::toCollectionEntity))
+
+                    dao.clearSeries()
+                    dao.upsertSeries(payload.series.map(SyncMappers::toSeriesEntity))
+
+                    dao.clearSmartShelves()
+                    dao.upsertSmartShelves(payload.smartShelves.map(SyncMappers::toSmartShelfEntity))
                 }
 
-                if (payload.fullSync) {
-                    dao.clearAnnotations()
+                if (payload.serverTimeUtc.isNotBlank()) {
+                    authStore.updateLastSyncUtc(payload.serverTimeUtc)
                 }
-                if (annotations.isNotEmpty()) dao.upsertAnnotations(annotations)
 
-                dao.clearCollections()
-                dao.upsertCollections(payload.collections.map(SyncMappers::toCollectionEntity))
-
-                dao.clearSeries()
-                dao.upsertSeries(payload.series.map(SyncMappers::toSeriesEntity))
-
-                dao.clearSmartShelves()
-                dao.upsertSmartShelves(payload.smartShelves.map(SyncMappers::toSmartShelfEntity))
+                _syncState.value =
+                    _syncState.value.copy(
+                        isSyncing = false,
+                        lastError = null,
+                        storageUsedBytes = payload.storage.usedBytes,
+                        storageQuotaBytes = payload.storage.quotaBytes,
+                    )
+                logger.i(
+                    "Sync",
+                    "Sync complete (fullSync=${payload.fullSync}, books=${bookEntities.size}, " +
+                        "files=${fileEntities.size}, progress=${progressEntities.size}, " +
+                        "totalIds=${payload.existingBookIds.size}, annotations=${annotations.size}, " +
+                        "collections=${payload.collections.size}, series=${payload.series.size}, " +
+                        "shelves=${payload.smartShelves.size})",
+                )
+                Result.success(Unit)
+            } catch (ce: CancellationException) {
+                _syncState.value = _syncState.value.copy(isSyncing = false)
+                throw ce
+            } catch (err: Throwable) {
+                logger.e("Sync", "Sync failed: ${err.shortMessage()}", err)
+                _syncState.value =
+                    _syncState.value.copy(
+                        isSyncing = false,
+                        lastError = err.localizedMessage ?: "Sync failed",
+                    )
+                Result.failure(err)
             }
-
-            if (payload.serverTimeUtc.isNotBlank()) {
-                authStore.updateLastSyncUtc(payload.serverTimeUtc)
-            }
-
-            _syncState.value = _syncState.value.copy(
-                isSyncing = false,
-                lastError = null,
-                storageUsedBytes = payload.storage.usedBytes,
-                storageQuotaBytes = payload.storage.quotaBytes,
-            )
-            logger.i(
-                "Sync",
-                "Sync complete (fullSync=${payload.fullSync}, books=${bookEntities.size}, files=${fileEntities.size}, " +
-                    "progress=${progressEntities.size}, totalIds=${payload.existingBookIds.size}, " +
-                    "annotations=${annotations.size}, collections=${payload.collections.size}, " +
-                    "series=${payload.series.size}, shelves=${payload.smartShelves.size})",
-            )
-            Result.success(Unit)
-        } catch (ce: CancellationException) {
-            _syncState.value = _syncState.value.copy(isSyncing = false)
-            throw ce
-        } catch (err: Throwable) {
-            logger.e("Sync", "Sync failed: ${err.shortMessage()}", err)
-            _syncState.value = _syncState.value.copy(
-                isSyncing = false,
-                lastError = err.localizedMessage ?: "Sync failed",
-            )
-            Result.failure(err)
         }
-    }
 
     suspend fun enqueueMutation(mutationType: String, entityId: Long, payloadJson: String = "{}") {
         dao.enqueueMutation(
@@ -216,84 +235,96 @@ class SyncManager @Inject constructor(
         enqueueMutation(MUTATION_PROGRESS, bookId, json.encodeToString(request))
     }
 
-    suspend fun drainOutbox(): Boolean {
-        val pending = dao.listPendingMutations()
-        if (pending.isEmpty()) return true
+    suspend fun drainOutbox(): Boolean =
+        outboxMutex.withLock {
+            val pending = dao.listPendingMutations()
+            if (pending.isEmpty()) return@withLock true
 
-        logger.i("Sync", "Draining ${pending.size} pending outbox mutation(s)")
-        var allSucceeded = true
-        var succeededCount = 0
+            val session = authStore.currentSession()
+            if (!session.isAuthenticated) {
+                logger.w("Sync", "Outbox drain skipped: not authenticated (${pending.size} pending)")
+                return@withLock false
+            }
 
-        for (item in pending) {
-            var failureReason: String? = null
-            var failureThrowable: Throwable? = null
+            logger.i("Sync", "Draining ${pending.size} pending outbox mutation(s)")
+            var allSucceeded = true
+            var succeededCount = 0
 
-            val handled = try {
-                when (item.mutationType) {
-                    MUTATION_FAVORITE -> {
-                        val res = api.toggleFavorite(item.entityId)
-                        if (!res.isSuccessful) failureReason = "HTTP ${res.code()}"
-                        res.isSuccessful
-                    }
-                    MUTATION_STATUS -> {
-                        val p = json.decodeFromString<StatusMutationPayload>(item.payloadJson)
-                        val res = api.updateStatus(item.entityId, mapOf("reading_status" to p.status))
-                        if (!res.isSuccessful) failureReason = "HTTP ${res.code()}"
-                        res.isSuccessful
-                    }
-                    MUTATION_RATING -> {
-                        val p = json.decodeFromString<RatingMutationPayload>(item.payloadJson)
-                        val res = api.updateRating(item.entityId, mapOf("rating" to p.rating))
-                        if (!res.isSuccessful) failureReason = "HTTP ${res.code()}"
-                        res.isSuccessful
-                    }
-                    MUTATION_BOOK_DELETE -> {
-                        val res = api.deleteBook(item.entityId)
-                        val ok = res.isSuccessful || res.code() == 404
-                        if (!ok) failureReason = "HTTP ${res.code()}"
-                        ok
-                    }
-                    MUTATION_PROGRESS -> {
-                        val req = json.decodeFromString<SaveProgressRequestDto>(item.payloadJson)
-                        val res = api.saveProgress(item.entityId, req)
-                        if (res.isSuccessful) {
-                            res.body()?.updatedAt?.takeIf { it.isNotBlank() }?.let { serverUpdatedAt ->
-                                dao.updateProgressUpdatedAt(item.entityId, req.format, serverUpdatedAt)
+            for (item in pending) {
+                var failureReason: String? = null
+                var failureThrowable: Throwable? = null
+
+                val handled =
+                    try {
+                        when (item.mutationType) {
+                            MUTATION_FAVORITE -> {
+                                val res = api.toggleFavorite(item.entityId)
+                                if (!res.isSuccessful) failureReason = "HTTP ${res.code()}"
+                                res.isSuccessful
+                            }
+                            MUTATION_STATUS -> {
+                                val p = json.decodeFromString<StatusMutationPayload>(item.payloadJson)
+                                val res = api.updateStatus(item.entityId, mapOf("reading_status" to p.status))
+                                if (!res.isSuccessful) failureReason = "HTTP ${res.code()}"
+                                res.isSuccessful
+                            }
+                            MUTATION_RATING -> {
+                                val p = json.decodeFromString<RatingMutationPayload>(item.payloadJson)
+                                val res = api.updateRating(item.entityId, mapOf("rating" to p.rating))
+                                if (!res.isSuccessful) failureReason = "HTTP ${res.code()}"
+                                res.isSuccessful
+                            }
+                            MUTATION_BOOK_DELETE -> {
+                                val res = api.deleteBook(item.entityId)
+                                val ok = res.isSuccessful || res.code() == 404
+                                if (!ok) failureReason = "HTTP ${res.code()}"
+                                ok
+                            }
+                            MUTATION_PROGRESS -> {
+                                val req = json.decodeFromString<SaveProgressRequestDto>(item.payloadJson)
+                                val res = api.saveProgress(item.entityId, req)
+                                if (res.isSuccessful) {
+                                    res.body()?.updatedAt?.takeIf { it.isNotBlank() }?.let { serverUpdatedAt ->
+                                        dao.updateProgressUpdatedAt(item.entityId, req.format, serverUpdatedAt)
+                                    }
+                                }
+                                // Drop on success or 409 (conflict handled interactively in reader)
+                                val ok = res.isSuccessful || res.code() == 409
+                                if (!ok) failureReason = "HTTP ${res.code()}"
+                                ok
+                            }
+                            else -> {
+                                logger.w(
+                                    "Sync",
+                                    "Dropping unknown outbox mutation type '${item.mutationType}' (id=${item.id})",
+                                )
+                                true
                             }
                         }
-                        // Drop on success or 409 (conflict handled interactively in reader)
-                        val ok = res.isSuccessful || res.code() == 409
-                        if (!ok) failureReason = "HTTP ${res.code()}"
-                        ok
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (err: Throwable) {
+                        failureThrowable = err
+                        failureReason = err.shortMessage()
+                        false
                     }
-                    else -> {
-                        logger.w("Sync", "Dropping unknown outbox mutation type '${item.mutationType}' (id=${item.id})")
-                        true
-                    }
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (err: Throwable) {
-                failureThrowable = err
-                failureReason = err.shortMessage()
-                false
-            }
 
-            if (handled) {
-                dao.deleteMutation(item.id)
-                succeededCount++
-            } else {
-                logger.w(
-                    "Sync",
-                    "Outbox mutation failed (type=${item.mutationType}, entityId=${item.entityId}, reason=${failureReason ?: "unknown"})",
-                    failureThrowable,
-                )
-                allSucceeded = false
+                if (handled) {
+                    dao.deleteMutation(item.id)
+                    succeededCount++
+                } else {
+                    logger.w(
+                        "Sync",
+                        "Outbox mutation failed (type=${item.mutationType}, entityId=${item.entityId}, " +
+                            "reason=${failureReason ?: "unknown"})",
+                        failureThrowable,
+                    )
+                    allSucceeded = false
+                }
             }
+            logger.i("Sync", "Outbox drain finished ($succeededCount/${pending.size} succeeded)")
+            allSucceeded
         }
-        logger.i("Sync", "Outbox drain finished ($succeededCount/${pending.size} succeeded)")
-        return allSucceeded
-    }
 
     fun scheduleBackgroundOutboxFlush() {
         val request = OneTimeWorkRequestBuilder<SyncOutboxWorker>()
@@ -318,6 +349,7 @@ class SyncManager @Inject constructor(
         const val MUTATION_RATING = "RATING"
         const val MUTATION_PROGRESS = "PROGRESS"
         const val MUTATION_BOOK_DELETE = "BOOK_DELETE"
+        internal const val SQLITE_IN_CLAUSE_CHUNK_SIZE = 900
         private const val OUTBOX_WORK_NAME = "mythos_sync_outbox"
     }
 }

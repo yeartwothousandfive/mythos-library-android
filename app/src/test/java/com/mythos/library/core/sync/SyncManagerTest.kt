@@ -2,12 +2,15 @@ package com.mythos.library.core.sync
 
 import android.app.Application
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.mythos.library.core.crypto.SecureAuthStore
 import com.mythos.library.core.database.AnnotationEntity
 import com.mythos.library.core.database.BookEntity
+import com.mythos.library.core.database.BookFileEntity
 import com.mythos.library.core.database.MythosDao
 import com.mythos.library.core.database.MythosDatabase
 import com.mythos.library.core.database.ReadingProgressEntity
@@ -23,6 +26,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -57,6 +62,7 @@ class SyncManagerTest {
 
     private lateinit var context: Context
     private lateinit var scope: CoroutineScope
+    private lateinit var dataStore: DataStore<Preferences>
     private lateinit var server: MockWebServer
     private lateinit var db: MythosDatabase
     private lateinit var dao: MythosDao
@@ -80,7 +86,8 @@ class SyncManagerTest {
             .allowMainThreadQueries()
             .build()
         dao = db.mythosDao()
-        authStore = SecureAuthStore(testDataStore(context, scope), FakeStringCipher(), AppLogger(context))
+        dataStore = testDataStore(context, scope)
+        authStore = SecureAuthStore(dataStore, FakeStringCipher(), AppLogger(context))
         authStore.saveCredentials(
             serverUrl = server.url("/").toString(),
             bearerToken = "mythos_m1_testtoken",
@@ -193,23 +200,65 @@ class SyncManagerTest {
     }
 
     @Test
-    fun staleServerSnapshotOverwritesNewerLocalProgressToday() = runBlocking {
-        // Characterization of the Phase 1 (COR-01) bug: the REPLACE book upsert cascades the
-        // progress row away before the timestamp comparison runs, so the stale snapshot wins.
-        dao.upsertBooks(listOf(book(42)))
-        dao.upsertReadingProgress(listOf(progress(42, "2026-12-20 11:16:39", """{"chapter":9}""")))
-        enqueueJson(
-            syncJson(
-                existingIds = "[42]",
-                booksJson = "[${bookWithProgressJson(42, "2026-12-20 11:16:35")}]",
-            ),
-        )
+    fun staleServerSnapshotDoesNotOverwriteNewerLocalProgress() {
+        runBlocking {
+            dao.upsertBooks(listOf(book(42)))
+            dao.upsertBookFiles(
+                listOf(
+                    BookFileEntity(
+                        id = 100L,
+                        bookId = 42L,
+                        format = "EPUB",
+                        originalFilename = "dune.epub",
+                        mimeType = "application/epub+zip",
+                        fileSizeBytes = 1024L,
+                        sha256Checksum = "abc",
+                    ),
+                ),
+            )
+            dao.upsertReadingProgress(
+                listOf(
+                    progress(42, "2026-12-20 11:16:39", """{"chapter":9}"""),
+                    ReadingProgressEntity(
+                        bookId = 42L,
+                        format = "PDF",
+                        positionJson = """{"page":14}""",
+                        updatedAt = "2026-12-20 11:16:39",
+                    ),
+                ),
+            )
+            enqueueJson(
+                syncJson(
+                    existingIds = "[42]",
+                    booksJson = "[${bookWithProgressJson(42, "2026-12-20 11:16:35")}]",
+                ),
+            )
 
-        assertTrue(syncManager.syncNow().isSuccess)
+            assertTrue(syncManager.syncNow().isSuccess)
 
-        val after = dao.getProgressForBookFormat(42, "EPUB")!!
-        assertEquals("2026-12-20 11:16:35", after.updatedAt)
-        assertEquals("""{"chapter":2}""", after.positionJson)
+            val afterEpub = dao.getProgressForBookFormat(42, "EPUB")!!
+            assertEquals("2026-12-20 11:16:39", afterEpub.updatedAt)
+            assertEquals("""{"chapter":9}""", afterEpub.positionJson)
+            val afterPdf = dao.getProgressForBookFormat(42, "PDF")!!
+            assertEquals("""{"page":14}""", afterPdf.positionJson)
+            assertEquals(1, dao.observeFilesForBook(42).first().size)
+        }
+    }
+
+    @Test
+    fun syncHandlesMoreThan999ExistingAndStaleBookIds() {
+        runBlocking {
+            val keptBooks = (1L..1000L).map { book(it) }
+            val staleBooks = (2001L..3005L).map { book(it) }
+            dao.upsertBooks(keptBooks + staleBooks)
+            val existingIdsJson = (1L..1500L).joinToString(prefix = "[", postfix = "]")
+            enqueueJson(syncJson(existingIds = existingIdsJson))
+
+            assertTrue(syncManager.syncNow().isSuccess)
+
+            val remaining = dao.listAllBookIds().toSet()
+            assertEquals((1L..1000L).toSet(), remaining)
+        }
     }
 
     // ---- Outbox drain ----
@@ -277,6 +326,67 @@ class SyncManagerTest {
         assertFalse(syncManager.drainOutbox())
 
         assertEquals(1, dao.listPendingMutations().size)
+    }
+
+    @Test
+    fun concurrentDrainOutboxCallsDoNotDuplicateMutations() {
+        runBlocking {
+            dao.enqueueMutation(outbox(SyncManager.MUTATION_FAVORITE, 7L, "{}"))
+            val delayed =
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBodyDelay(150, TimeUnit.MILLISECONDS)
+                    .setBody("""{"ok": true}""")
+            server.enqueue(delayed)
+
+            val first = async(Dispatchers.IO) { syncManager.drainOutbox() }
+            val second = async(Dispatchers.IO) { syncManager.drainOutbox() }
+            val results = awaitAll(first, second)
+
+            assertEquals(listOf(true, true), results)
+            assertEquals(1, server.requestCount)
+            assertTrue(dao.listPendingMutations().isEmpty())
+        }
+    }
+
+    @Test
+    fun drainOutboxHydratesColdAuthStoreFromDataStore() {
+        runBlocking {
+            val coldAuthStore = SecureAuthStore(dataStore, FakeStringCipher(), AppLogger(context))
+            assertEquals("", coldAuthStore.snapshotServerUrl())
+            assertEquals("", coldAuthStore.snapshotBearerToken())
+
+            val coldInterceptor =
+                MythosApiInterceptor(
+                    serverUrlProvider = { coldAuthStore.snapshotServerUrl() },
+                    bearerTokenProvider = { coldAuthStore.snapshotBearerToken() },
+                    userAgent = "MythosAndroid/test",
+                    statusTracker = ServerStatusTracker(),
+                )
+            val coldClient = OkHttpClient.Builder().addInterceptor(coldInterceptor).build()
+            val converter = json.asConverterFactory("application/json".toMediaType())
+            val coldApi =
+                Retrofit
+                    .Builder()
+                    .baseUrl(MythosApiInterceptor.PLACEHOLDER_BASE_URL)
+                    .client(coldClient)
+                    .addConverterFactory(converter)
+                    .build()
+                    .create(MythosApiService::class.java)
+            val coldSyncManager =
+                SyncManager(context, coldApi, db, dao, coldAuthStore, json, AppLogger(context))
+
+            dao.enqueueMutation(outbox(SyncManager.MUTATION_FAVORITE, 9L, "{}"))
+            enqueueJson("""{"ok": true}""")
+
+            assertTrue(coldSyncManager.drainOutbox())
+
+            val request = server.takeRequest(2, TimeUnit.SECONDS)!!
+            assertEquals("Bearer mythos_m1_testtoken", request.getHeader("Authorization"))
+            assertEquals("/api/v1/books/9/favorite", request.path)
+            assertTrue(dao.listPendingMutations().isEmpty())
+        }
     }
 
     // ---- Helpers ----

@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -75,7 +76,7 @@ interface MythosDao {
     @Query("SELECT COUNT(*) FROM sync_outbox")
     fun observePendingMutationCount(): Flow<Int>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertBooks(books: List<BookEntity>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -111,8 +112,11 @@ interface MythosDao {
     @Query("DELETE FROM sync_outbox WHERE id = :id")
     suspend fun deleteMutation(id: Long)
 
-    @Query("DELETE FROM books WHERE id NOT IN (:existingIds)")
-    suspend fun deleteBooksNotIn(existingIds: List<Long>)
+    @Query("SELECT id FROM books")
+    suspend fun listAllBookIds(): List<Long>
+
+    @Query("DELETE FROM books WHERE id IN (:bookIds)")
+    suspend fun deleteBooksByIds(bookIds: List<Long>)
 
     @Query("DELETE FROM books")
     suspend fun clearAllBooks()
