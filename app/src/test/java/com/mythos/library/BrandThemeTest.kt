@@ -136,7 +136,10 @@ class BrandThemeTest {
             0.0722 * linearize(color.blue)
     }
 
-    private fun contrastRatio(fg: Color, bg: Color): Double {
+    private fun contrastRatio(
+        fg: Color,
+        bg: Color,
+    ): Double {
         val l1 = relativeLuminance(fg)
         val l2 = relativeLuminance(bg)
         return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
