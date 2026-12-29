@@ -19,9 +19,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -46,8 +49,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,6 +78,11 @@ import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.logging.LogEntry
 import com.mythos.library.core.logging.LogLevel
 import com.mythos.library.core.ui.components.ConfirmActionDialog
+import com.mythos.library.core.ui.theme.MythosIconSize
+import com.mythos.library.core.ui.theme.MythosLayout
+import com.mythos.library.core.ui.theme.MythosRadius
+import com.mythos.library.core.ui.theme.MythosSpacing
+import com.mythos.library.core.ui.theme.tabularFigures
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -84,38 +92,46 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
-class LogsViewModel @Inject constructor(
-    private val appLogger: AppLogger,
-) : ViewModel() {
+class LogsViewModel
+    @Inject
+    constructor(
+        private val appLogger: AppLogger,
+    ) : ViewModel() {
+        val entries: StateFlow<List<LogEntry>> = appLogger.entries
 
-    val entries: StateFlow<List<LogEntry>> = appLogger.entries
+        fun diagnosticHeader(
+            serverUrl: String,
+            levelFilter: LogLevel?,
+            shownEntries: Int,
+            totalEntries: Int,
+        ): String =
+            appLogger.buildDiagnosticHeader(
+                serverUrl = serverUrl,
+                levelFilter = levelFilter,
+                shownEntries = shownEntries,
+                totalEntries = totalEntries,
+            )
 
-    fun diagnosticHeader(
-        serverUrl: String,
-        levelFilter: LogLevel?,
-        shownEntries: Int,
-        totalEntries: Int,
-    ): String = appLogger.buildDiagnosticHeader(
-        serverUrl = serverUrl,
-        levelFilter = levelFilter,
-        shownEntries = shownEntries,
-        totalEntries = totalEntries,
-    )
+        fun formatReport(
+            levelFilter: LogLevel?,
+            serverUrl: String,
+        ): String = appLogger.formatReport(levelFilter = levelFilter, serverUrl = serverUrl)
 
-    fun formatReport(levelFilter: LogLevel?, serverUrl: String): String =
-        appLogger.formatReport(levelFilter = levelFilter, serverUrl = serverUrl)
+        fun suggestedExportFilename(): String = appLogger.suggestedExportFilename()
 
-    fun suggestedExportFilename(): String = appLogger.suggestedExportFilename()
+        fun prepareShareIntent(
+            levelFilter: LogLevel?,
+            serverUrl: String,
+        ): Result<Intent> =
+            runCatching {
+                val file = appLogger.writeExportFile(levelFilter = levelFilter, serverUrl = serverUrl)
+                appLogger.buildShareIntent(file)
+            }
 
-    fun prepareShareIntent(levelFilter: LogLevel?, serverUrl: String): Result<Intent> = runCatching {
-        val file = appLogger.writeExportFile(levelFilter = levelFilter, serverUrl = serverUrl)
-        appLogger.buildShareIntent(file)
+        fun clearLogs() {
+            appLogger.clear()
+        }
     }
-
-    fun clearLogs() {
-        appLogger.clear()
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -135,24 +151,27 @@ fun LogsScreen(
     var justCopied by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
 
-    val selectedLevel = selectedLevelName?.let { name ->
-        LogLevel.entries.firstOrNull { it.name == name }
-    }
-    val filteredEntries = remember(allEntries, selectedLevel) {
-        if (selectedLevel == null) {
-            allEntries
-        } else {
-            allEntries.filter { it.level == selectedLevel }
+    val selectedLevel =
+        selectedLevelName?.let { name ->
+            LogLevel.entries.firstOrNull { it.name == name }
         }
-    }
-    val diagnosticHeader = remember(serverUrl, selectedLevel, filteredEntries.size, allEntries.size) {
-        viewModel.diagnosticHeader(
-            serverUrl = serverUrl,
-            levelFilter = selectedLevel,
-            shownEntries = filteredEntries.size,
-            totalEntries = allEntries.size,
-        )
-    }
+    val filteredEntries =
+        remember(allEntries, selectedLevel) {
+            if (selectedLevel == null) {
+                allEntries
+            } else {
+                allEntries.filter { it.level == selectedLevel }
+            }
+        }
+    val diagnosticHeader =
+        remember(serverUrl, selectedLevel, filteredEntries.size, allEntries.size) {
+            viewModel.diagnosticHeader(
+                serverUrl = serverUrl,
+                levelFilter = selectedLevel,
+                shownEntries = filteredEntries.size,
+                totalEntries = allEntries.size,
+            )
+        }
 
     val levelCounts = remember(allEntries) { allEntries.groupingBy { it.level }.eachCount() }
 
@@ -177,9 +196,10 @@ fun LogsScreen(
 
     fun copyLogsToClipboard() {
         scope.launch {
-            val report = withContext(Dispatchers.Default) {
-                viewModel.formatReport(selectedLevel, serverUrl)
-            }
+            val report =
+                withContext(Dispatchers.Default) {
+                    viewModel.formatReport(selectedLevel, serverUrl)
+                }
             val clipboard = context.getSystemService(ClipboardManager::class.java)
             clipboard?.setPrimaryClip(ClipData.newPlainText("Mythos Library Logs", report))
             justCopied = true
@@ -187,48 +207,55 @@ fun LogsScreen(
         }
     }
 
-    val saveLogLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/octet-stream"),
-    ) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    val report = viewModel.formatReport(selectedLevel, serverUrl)
-                    runCatching {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(report.toByteArray(Charsets.UTF_8))
-                        } ?: error("Unable to open output file")
-                    }
-                }
-                result.onSuccess {
-                    Toast.makeText(context, "Logs saved", Toast.LENGTH_SHORT).show()
-                }.onFailure { err ->
-                    Toast.makeText(
-                        context,
-                        "Export failed: ${err.localizedMessage ?: "Write error"}",
-                        Toast.LENGTH_LONG,
-                    ).show()
+    val saveLogLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("application/octet-stream"),
+        ) { uri: Uri? ->
+            if (uri != null) {
+                scope.launch {
+                    val result =
+                        withContext(Dispatchers.IO) {
+                            val report = viewModel.formatReport(selectedLevel, serverUrl)
+                            runCatching {
+                                context.contentResolver.openOutputStream(uri)?.use { out ->
+                                    out.write(report.toByteArray(Charsets.UTF_8))
+                                } ?: error("Unable to open output file")
+                            }
+                        }
+                    result
+                        .onSuccess {
+                            Toast.makeText(context, "Logs saved", Toast.LENGTH_SHORT).show()
+                        }.onFailure { err ->
+                            Toast
+                                .makeText(
+                                    context,
+                                    "Export failed: ${err.localizedMessage ?: "Write error"}",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                        }
                 }
             }
         }
-    }
 
     fun shareLogs() {
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                viewModel.prepareShareIntent(selectedLevel, serverUrl)
-            }
-            result.onSuccess { intent ->
-                runCatching { context.startActivity(intent) }.onFailure {
-                    Toast.makeText(context, "No app available to share logs", Toast.LENGTH_SHORT).show()
+            val result =
+                withContext(Dispatchers.IO) {
+                    viewModel.prepareShareIntent(selectedLevel, serverUrl)
                 }
-            }.onFailure { err ->
-                Toast.makeText(
-                    context,
-                    "Share failed: ${err.localizedMessage ?: "Error"}",
-                    Toast.LENGTH_LONG,
-                ).show()
-            }
+            result
+                .onSuccess { intent ->
+                    runCatching { context.startActivity(intent) }.onFailure {
+                        Toast.makeText(context, "No app available to share logs", Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure { err ->
+                    Toast
+                        .makeText(
+                            context,
+                            "Share failed: ${err.localizedMessage ?: "Error"}",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                }
         }
     }
 
@@ -248,194 +275,244 @@ fun LogsScreen(
     }
 
     val colorScheme = MaterialTheme.colorScheme
-    val annotatedLogs = remember(diagnosticHeader, filteredEntries, colorScheme) {
-        buildLogAnnotatedString(
-            header = diagnosticHeader,
-            entries = filteredEntries,
-            headerColor = colorScheme.onSurfaceVariant,
-            timestampColor = colorScheme.onSurfaceVariant,
-            errorColor = colorScheme.error,
-            warnColor = colorScheme.tertiary,
-            infoColor = colorScheme.primary,
-            debugColor = colorScheme.outline,
-            messageColor = colorScheme.onSurface,
-        )
-    }
+    val annotatedLogs =
+        remember(diagnosticHeader, filteredEntries, colorScheme) {
+            buildLogAnnotatedString(
+                header = diagnosticHeader,
+                entries = filteredEntries,
+                headerColor = colorScheme.onSurfaceVariant,
+                timestampColor = colorScheme.onSurfaceVariant,
+                errorColor = colorScheme.error,
+                warnColor = colorScheme.tertiary,
+                infoColor = colorScheme.primary,
+                debugColor = colorScheme.onSurfaceVariant,
+                messageColor = colorScheme.onSurface,
+            )
+        }
 
     Scaffold(
+        containerColor = colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = { Text("App Logs") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = {
-                    IconButton(onClick = ::copyLogsToClipboard) {
-                        Icon(
-                            imageVector = if (justCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                            contentDescription = "Copy logs",
-                        )
-                    }
-                    IconButton(onClick = { saveLogLauncher.launch(viewModel.suggestedExportFilename()) }) {
-                        Icon(Icons.Rounded.Download, contentDescription = "Save log file")
-                    }
-                    IconButton(onClick = ::shareLogs) {
-                        Icon(Icons.Rounded.Share, contentDescription = "Share log file")
-                    }
-                    IconButton(
-                        onClick = {
-                            if (allEntries.isNotEmpty()) {
-                                showClearDialog = true
-                            }
-                        },
-                        enabled = allEntries.isNotEmpty(),
-                    ) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Clear logs")
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(vertical = 2.dp),
-            ) {
-                item {
-                    FilterChip(
-                        selected = selectedLevel == null,
-                        onClick = { selectedLevelName = null },
-                        label = { Text("All (${allEntries.size})") },
-                    )
-                }
-                for (level in listOf(LogLevel.ERROR, LogLevel.WARN, LogLevel.INFO, LogLevel.DEBUG)) {
-                    item(key = level.name) {
-                        val count = levelCounts[level] ?: 0
-                        FilterChip(
-                            selected = selectedLevel == level,
-                            onClick = { selectedLevelName = level.name },
-                            label = { Text("${level.displayLabel} ($count)") },
-                        )
-                    }
-                }
-                item {
-                    FilterChip(
-                        selected = wrapLines,
-                        onClick = { wrapLines = !wrapLines },
-                        label = { Text("Wrap") },
-                    )
-                }
-            }
-
-            // Monospace selectable codeblock card with header copy action
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
+            Column {
+                TopAppBar(
+                    colors =
+                        TopAppBarDefaults.topAppBarColors(
+                            containerColor = colorScheme.surface,
+                            titleContentColor = colorScheme.onSurface,
+                        ),
+                    title = {
                         Text(
-                            text = "mythos-app.log · ${filteredEntries.size} entries",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = "Diagnostic Logs",
+                            style = MaterialTheme.typography.titleLarge,
                         )
-                        TextButton(
-                            onClick = ::copyLogsToClipboard,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = {
+                                if (allEntries.isNotEmpty()) {
+                                    showClearDialog = true
+                                }
+                            },
+                            enabled = allEntries.isNotEmpty(),
                         ) {
                             Icon(
-                                imageVector = if (justCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (justCopied) "Copied" else "Copy")
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    val bodyModifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(verticalScrollState)
-                        .let { mod ->
-                            if (wrapLines) mod else mod.horizontalScroll(horizontalScrollState)
-                        }
-                        .padding(12.dp)
-
-                    Box(modifier = bodyModifier) {
-                        SelectionContainer {
-                            Text(
-                                text = annotatedLogs,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp,
-                                softWrap = wrapLines,
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Clear logs",
+                                tint =
+                                    if (allEntries.isNotEmpty()) {
+                                        colorScheme.error
+                                    } else {
+                                        colorScheme.onSurface.copy(alpha = 0.38f)
+                                    },
                             )
                         }
-                    }
-                }
+                    },
+                )
+                HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.55f))
             }
-
-            // Bottom quick actions: Copy, Save .log, Share
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+        },
+    ) { padding ->
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Column(
+                modifier =
+                    Modifier
+                        .widthIn(max = MythosLayout.contentMaxWidth)
+                        .fillMaxSize()
+                        .padding(horizontal = MythosSpacing.md, vertical = MythosSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(MythosSpacing.sm),
             ) {
-                Button(
-                    onClick = ::copyLogsToClipboard,
-                    modifier = Modifier.weight(1f),
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(MythosSpacing.xs),
+                    contentPadding = PaddingValues(vertical = 2.dp),
                 ) {
-                    Icon(
-                        imageVector = if (justCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (justCopied) "Copied" else "Copy")
+                    item {
+                        FilterChip(
+                            selected = selectedLevel == null,
+                            onClick = { selectedLevelName = null },
+                            label = {
+                                Text(
+                                    text = "All (${allEntries.size})",
+                                    style = MaterialTheme.typography.labelLarge.tabularFigures(),
+                                )
+                            },
+                        )
+                    }
+                    for (level in listOf(LogLevel.ERROR, LogLevel.WARN, LogLevel.INFO, LogLevel.DEBUG)) {
+                        item(key = level.name) {
+                            val count = levelCounts[level] ?: 0
+                            FilterChip(
+                                selected = selectedLevel == level,
+                                onClick = { selectedLevelName = level.name },
+                                label = {
+                                    Text(
+                                        text = "${level.displayLabel} ($count)",
+                                        style = MaterialTheme.typography.labelLarge.tabularFigures(),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    item {
+                        FilterChip(
+                            selected = wrapLines,
+                            onClick = { wrapLines = !wrapLines },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.WrapText,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(MythosIconSize.xs),
+                                )
+                            },
+                            label = { Text("Wrap") },
+                        )
+                    }
                 }
-                FilledTonalButton(
-                    onClick = { saveLogLauncher.launch(viewModel.suggestedExportFilename()) },
+
+                // Monospace selectable console card
+                Surface(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    shape = RoundedCornerShape(MythosRadius.md),
+                    color = colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.8f)),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Save .log")
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(colorScheme.surfaceContainerHigh)
+                                    .padding(horizontal = MythosSpacing.md, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "mythos-app.log",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onSurface,
+                            )
+                            val entryUnit = if (filteredEntries.size == 1) "entry" else "entries"
+                            Text(
+                                text = "${filteredEntries.size} $entryUnit",
+                                style = MaterialTheme.typography.labelSmall.tabularFigures(),
+                                fontFamily = FontFamily.Monospace,
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        HorizontalDivider(color = colorScheme.outlineVariant)
+
+                        val bodyModifier =
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(verticalScrollState)
+                                .let { mod ->
+                                    if (wrapLines) mod else mod.horizontalScroll(horizontalScrollState)
+                                }.padding(MythosSpacing.sm)
+
+                        Box(modifier = bodyModifier) {
+                            SelectionContainer {
+                                Text(
+                                    text = annotatedLogs,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    lineHeight = 19.sp,
+                                    softWrap = wrapLines,
+                                )
+                            }
+                        }
+                    }
                 }
-                OutlinedButton(onClick = ::shareLogs) {
-                    Icon(
-                        imageVector = Icons.Rounded.Share,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Share")
+
+                // Single clear bottom action bar: Copy (primary), Save .log (secondary), Share (tertiary)
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = MythosSpacing.xxs),
+                    horizontalArrangement = Arrangement.spacedBy(MythosSpacing.xs),
+                ) {
+                    Button(
+                        onClick = ::copyLogsToClipboard,
+                        shape = RoundedCornerShape(MythosRadius.sm),
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .height(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (justCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(MythosIconSize.sm),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (justCopied) "Copied" else "Copy",
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = { saveLogLauncher.launch(viewModel.suggestedExportFilename()) },
+                        shape = RoundedCornerShape(MythosRadius.sm),
+                        modifier = Modifier.height(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(MythosIconSize.sm),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Save .log")
+                    }
+                    OutlinedButton(
+                        onClick = ::shareLogs,
+                        shape = RoundedCornerShape(MythosRadius.sm),
+                        modifier = Modifier.height(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(MythosIconSize.sm),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Share")
+                    }
                 }
             }
         }
@@ -452,36 +529,38 @@ private fun buildLogAnnotatedString(
     infoColor: Color,
     debugColor: Color,
     messageColor: Color,
-): AnnotatedString = buildAnnotatedString {
-    withStyle(SpanStyle(color = headerColor)) {
-        append(header.trimEnd())
-        append("\n\n")
-    }
-    if (entries.isEmpty()) {
+): AnnotatedString =
+    buildAnnotatedString {
         withStyle(SpanStyle(color = headerColor)) {
-            append("(no log entries)")
+            append(header.trimEnd())
+            append("\n\n")
         }
-        return@buildAnnotatedString
+        if (entries.isEmpty()) {
+            withStyle(SpanStyle(color = headerColor)) {
+                append("(no log entries)")
+            }
+            return@buildAnnotatedString
+        }
+        entries.forEachIndexed { index, entry ->
+            if (index > 0) append('\n')
+            val levelColor =
+                when (entry.level) {
+                    LogLevel.ERROR -> errorColor
+                    LogLevel.WARN -> warnColor
+                    LogLevel.INFO -> infoColor
+                    LogLevel.DEBUG -> debugColor
+                }
+            withStyle(SpanStyle(color = timestampColor)) {
+                append(entry.timestampUtc)
+                append(' ')
+            }
+            withStyle(SpanStyle(color = levelColor, fontWeight = FontWeight.SemiBold)) {
+                append("[${entry.level.shortLabel}] ")
+                append(entry.tag)
+                append(": ")
+            }
+            withStyle(SpanStyle(color = if (entry.level == LogLevel.ERROR) errorColor else messageColor)) {
+                append(entry.message)
+            }
+        }
     }
-    entries.forEachIndexed { index, entry ->
-        if (index > 0) append('\n')
-        val levelColor = when (entry.level) {
-            LogLevel.ERROR -> errorColor
-            LogLevel.WARN -> warnColor
-            LogLevel.INFO -> infoColor
-            LogLevel.DEBUG -> debugColor
-        }
-        withStyle(SpanStyle(color = timestampColor)) {
-            append(entry.timestampUtc)
-            append(' ')
-        }
-        withStyle(SpanStyle(color = levelColor, fontWeight = FontWeight.SemiBold)) {
-            append("[${entry.level.shortLabel}] ")
-            append(entry.tag)
-            append(": ")
-        }
-        withStyle(SpanStyle(color = if (entry.level == LogLevel.ERROR) errorColor else messageColor)) {
-            append(entry.message)
-        }
-    }
-}

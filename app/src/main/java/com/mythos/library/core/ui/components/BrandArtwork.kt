@@ -43,11 +43,12 @@ fun MythosEmblem(
     tint: Color? = null,
     contentDescription: String? = null,
 ) {
-    val drawableRes = if (tint == null) {
-        R.drawable.ic_mythos_emblem
-    } else {
-        R.drawable.ic_mythos_emblem_monochrome
-    }
+    val drawableRes =
+        if (tint == null) {
+            R.drawable.ic_mythos_emblem
+        } else {
+            R.drawable.ic_mythos_emblem_monochrome
+        }
     Image(
         painter = painterResource(id = drawableRes),
         contentDescription = contentDescription,
@@ -71,35 +72,38 @@ fun MythosBrandLockup(
     val labelMedium = MaterialTheme.typography.labelMedium
     val isDarkSurface = colorScheme.background.luminance() < 0.5f
 
-    val wordmarkStyle = remember(brandColors, colorScheme.primary, isDarkSurface, headlineLarge) {
-        if (brandColors.isDynamicColorActive) {
-            headlineLarge.copy(
-                fontFamily = FontFamily.Serif,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 5.sp,
-                color = colorScheme.primary,
-            )
-        } else {
-            val gradientColors = if (isDarkSurface) {
-                listOf(Color(0xFFE8BE86), brandColors.goldenEmber)
+    val wordmarkStyle =
+        remember(brandColors, colorScheme.primary, isDarkSurface, headlineLarge) {
+            if (brandColors.isDynamicColorActive) {
+                headlineLarge.copy(
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 5.sp,
+                    color = colorScheme.primary,
+                )
             } else {
-                listOf(colorScheme.primary, brandColors.ancientCopper)
+                val gradientColors =
+                    if (isDarkSurface) {
+                        listOf(Color(0xFFE8BE86), brandColors.goldenEmber)
+                    } else {
+                        listOf(colorScheme.primary, brandColors.ancientCopper)
+                    }
+                headlineLarge.copy(
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 5.sp,
+                    brush = Brush.verticalGradient(gradientColors),
+                )
             }
-            headlineLarge.copy(
-                fontFamily = FontFamily.Serif,
+        }
+    val submarkStyle =
+        remember(labelMedium) {
+            labelMedium.copy(
+                fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 5.sp,
-                brush = Brush.verticalGradient(gradientColors),
             )
         }
-    }
-    val submarkStyle = remember(labelMedium) {
-        labelMedium.copy(
-            fontFamily = FontFamily.SansSerif,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 5.sp,
-        )
-    }
 
     val accentColor = colorScheme.primary
 
@@ -112,7 +116,7 @@ fun MythosBrandLockup(
             tint = if (brandColors.isDynamicColorActive) colorScheme.primary else null,
             contentDescription = "Mythos Library emblem",
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
         Text(
             text = "MYTHOS",
             style = wordmarkStyle,
@@ -123,21 +127,23 @@ fun MythosBrandLockup(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
-                modifier = Modifier
-                    .width(28.dp)
-                    .height(1.dp)
-                    .background(accentColor.copy(alpha = 0.65f)),
+                modifier =
+                    Modifier
+                        .width(28.dp)
+                        .height(1.dp)
+                        .background(accentColor.copy(alpha = 0.55f)),
             )
             Text(
                 text = "LIBRARY",
                 style = submarkStyle,
-                color = accentColor.copy(alpha = 0.9f),
+                color = accentColor.copy(alpha = 0.92f),
             )
             Box(
-                modifier = Modifier
-                    .width(28.dp)
-                    .height(1.dp)
-                    .background(accentColor.copy(alpha = 0.65f)),
+                modifier =
+                    Modifier
+                        .width(28.dp)
+                        .height(1.dp)
+                        .background(accentColor.copy(alpha = 0.55f)),
             )
         }
     }
@@ -147,9 +153,7 @@ fun MythosBrandLockup(
  * Compact horizontal brand mark for the Home TopAppBar.
  */
 @Composable
-fun MythosTopBarBrandTitle(
-    modifier: Modifier = Modifier,
-) {
+fun MythosTopBarBrandTitle(modifier: Modifier = Modifier) {
     val brandColors = MythosThemeDefaults.brandColors
     val colorScheme = MaterialTheme.colorScheme
     Row(

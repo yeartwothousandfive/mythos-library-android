@@ -20,16 +20,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,6 +44,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mythos.library.core.ui.components.EmptyStateCard
+import com.mythos.library.core.ui.components.MythosSearchField
+import com.mythos.library.core.ui.theme.tabularFigures
 import com.mythos.library.feature.reader.engine.ReaderChapterItem
 import com.mythos.library.feature.reader.engine.ReaderTocBuilder
 import kotlinx.coroutines.launch
@@ -64,9 +63,10 @@ fun ReaderTocSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    val filtered = remember(chapters, searchQuery) {
-        ReaderTocBuilder.filter(chapters, searchQuery)
-    }
+    val filtered =
+        remember(chapters, searchQuery) {
+            ReaderTocBuilder.filter(chapters, searchQuery)
+        }
     val activeItemId = chapters.getOrNull(activeIndex)?.id
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -82,15 +82,17 @@ fun ReaderTocSheet(
         sheetState = sheetState,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.86f)
-                .navigationBarsPadding(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.86f)
+                    .navigationBarsPadding(),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -128,25 +130,14 @@ fun ReaderTocSheet(
             }
 
             if (chapters.size > 6) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    placeholder = { Text("Search chapters...") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Search, contentDescription = null)
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear search")
-                            }
-                        }
-                    },
+                MythosSearchField(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "Search chapters…",
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             } else {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -156,28 +147,37 @@ fun ReaderTocSheet(
 
             if (filtered.isEmpty()) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .padding(32.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(24.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = if (chapters.isEmpty()) {
-                            "No chapters available for this file."
-                        } else {
-                            "No chapters match \"$searchQuery\"."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    EmptyStateCard(
+                        title = if (chapters.isEmpty()) "No Table of Contents" else "No Matching Chapters",
+                        message =
+                            if (chapters.isEmpty()) {
+                                "No chapters are available for this file."
+                            } else {
+                                "No chapters match \"$searchQuery\"."
+                            },
+                        actionLabel = if (searchQuery.isNotEmpty()) "Clear Search" else null,
+                        onAction =
+                            if (searchQuery.isNotEmpty()) {
+                                { searchQuery = "" }
+                            } else {
+                                null
+                            },
                     )
                 }
             } else {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
                     contentPadding = PaddingValues(vertical = 8.dp),
                 ) {
                     itemsIndexed(
@@ -189,31 +189,32 @@ fun ReaderTocSheet(
                         val pctText = "${(item.estimatedFraction * 100.0).roundToInt().coerceIn(0, 100)}%"
 
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelectChapter(item) }
-                                .background(
-                                    if (isActive) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surface.copy(alpha = 0f)
-                                    },
-                                )
-                                .padding(
-                                    start = 16.dp + indentDp,
-                                    end = 16.dp,
-                                    top = 12.dp,
-                                    bottom = 12.dp,
-                                ),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectChapter(item) }
+                                    .background(
+                                        if (isActive) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surface.copy(alpha = 0f)
+                                        },
+                                    ).padding(
+                                        start = 16.dp + indentDp,
+                                        end = 16.dp,
+                                        top = 14.dp,
+                                        bottom = 14.dp,
+                                    ),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (isActive) {
                                 Box(
-                                    modifier = Modifier
-                                        .width(3.dp)
-                                        .height(22.dp)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(MaterialTheme.colorScheme.primary),
+                                    modifier =
+                                        Modifier
+                                            .width(3.dp)
+                                            .height(22.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(MaterialTheme.colorScheme.primary),
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                             }
@@ -222,11 +223,12 @@ fun ReaderTocSheet(
                                     text = item.label,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (isActive) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
+                                    color =
+                                        if (isActive) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -248,7 +250,7 @@ fun ReaderTocSheet(
                             } else {
                                 Text(
                                     text = pctText,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.tabularFigures(),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }

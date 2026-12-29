@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,10 +31,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
@@ -67,11 +72,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.mythos.library.core.annotations.AnnotationHelpers
 import com.mythos.library.core.annotations.AnnotationType
 import com.mythos.library.core.annotations.HighlightColor
@@ -81,9 +90,13 @@ import com.mythos.library.core.database.BookEntity
 import com.mythos.library.core.ui.components.ConfirmActionDialog
 import com.mythos.library.core.ui.components.EmptyStateCard
 import com.mythos.library.core.ui.components.MythosSearchField
+import com.mythos.library.core.ui.components.MythosSectionHeader
 import com.mythos.library.core.ui.components.toComposeColor
+import com.mythos.library.core.ui.theme.tabularFigures
 
-enum class ReaderNotebookTab(val label: String) {
+enum class ReaderNotebookTab(
+    val label: String,
+) {
     BOOKMARKS("Bookmarks"),
     HIGHLIGHTS("Highlights"),
     NOTES("Notes"),
@@ -101,7 +114,9 @@ sealed interface AnnotationEditorMode {
         val allowLocationEdit: Boolean = false,
     ) : AnnotationEditorMode
 
-    data class EditHighlight(val item: AnnotationEntity) : AnnotationEditorMode
+    data class EditHighlight(
+        val item: AnnotationEntity,
+    ) : AnnotationEditorMode
 
     data class CreateNote(
         val bookId: Long,
@@ -111,16 +126,21 @@ sealed interface AnnotationEditorMode {
         val locationLabel: String?,
     ) : AnnotationEditorMode
 
-    data class EditNote(val item: AnnotationEntity) : AnnotationEditorMode
+    data class EditNote(
+        val item: AnnotationEntity,
+    ) : AnnotationEditorMode
 
-    data class EditBookmark(val item: AnnotationEntity) : AnnotationEditorMode
+    data class EditBookmark(
+        val item: AnnotationEntity,
+    ) : AnnotationEditorMode
 }
 
-fun AnnotationEntity.toEditMode(): AnnotationEditorMode = when (type) {
-    AnnotationType.HIGHLIGHT -> AnnotationEditorMode.EditHighlight(this)
-    AnnotationType.NOTE -> AnnotationEditorMode.EditNote(this)
-    else -> AnnotationEditorMode.EditBookmark(this)
-}
+fun AnnotationEntity.toEditMode(): AnnotationEditorMode =
+    when (type) {
+        AnnotationType.HIGHLIGHT -> AnnotationEditorMode.EditHighlight(this)
+        AnnotationType.NOTE -> AnnotationEditorMode.EditNote(this)
+        else -> AnnotationEditorMode.EditBookmark(this)
+    }
 
 /**
  * Shared host composable for [AnnotationEditorSheet] and [DeleteAnnotationConfirmDialog],
@@ -135,7 +155,13 @@ fun AnnotationEditorHost(
     onRequestDelete: (AnnotationEntity) -> Unit,
     onConfirmDelete: (AnnotationEntity) -> Unit,
     onDismissDelete: () -> Unit,
-    onSaveNewHighlight: (AnnotationEditorMode.CreateHighlight, selectedText: String, color: HighlightColor, note: String?, locationLabel: String?) -> Unit = { _, _, _, _, _ -> },
+    onSaveNewHighlight: (
+        AnnotationEditorMode.CreateHighlight,
+        selectedText: String,
+        color: HighlightColor,
+        note: String?,
+        locationLabel: String?,
+    ) -> Unit = { _, _, _, _, _ -> },
     onUpdateHighlight: (AnnotationEntity, HighlightColor, String) -> Unit,
     onSaveNewNote: (AnnotationEditorMode.CreateNote, title: String?, body: String) -> Unit = { _, _, _ -> },
     onUpdateNote: (AnnotationEntity, String, String) -> Unit,
@@ -182,23 +208,27 @@ fun DeleteAnnotationConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val (title, message, confirmLabel) = when (annotation.type) {
-        AnnotationType.HIGHLIGHT -> Triple(
-            "Delete Highlight?",
-            "Remove this highlight and its commentary permanently?",
-            "Delete",
-        )
-        AnnotationType.NOTE -> Triple(
-            "Delete Note?",
-            "Permanently delete this reading note?",
-            "Delete",
-        )
-        else -> Triple(
-            "Remove Bookmark?",
-            "Remove this bookmark permanently?",
-            "Remove",
-        )
-    }
+    val (title, message, confirmLabel) =
+        when (annotation.type) {
+            AnnotationType.HIGHLIGHT ->
+                Triple(
+                    "Delete Highlight?",
+                    "Remove this highlight and its commentary permanently?",
+                    "Delete",
+                )
+            AnnotationType.NOTE ->
+                Triple(
+                    "Delete Note?",
+                    "Permanently delete this reading note?",
+                    "Delete",
+                )
+            else ->
+                Triple(
+                    "Remove Bookmark?",
+                    "Remove this bookmark permanently?",
+                    "Remove",
+                )
+        }
     ConfirmActionDialog(
         title = title,
         message = message,
@@ -227,24 +257,29 @@ fun HighlightColorPillRow(
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = if (isSelected) swatch.copy(alpha = 0.24f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(
-                    width = if (isSelected) 2.dp else 1.dp,
-                    color = if (isSelected) swatch else MaterialTheme.colorScheme.outlineVariant,
-                ),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable { onSelect(color) },
+                border =
+                    BorderStroke(
+                        width = if (isSelected) 2.dp else 1.dp,
+                        color = if (isSelected) swatch else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                modifier =
+                    Modifier
+                        .defaultMinSize(minHeight = 40.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(role = Role.RadioButton) { onSelect(color) }
+                        .semantics { selected = isSelected },
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Box(
-                        modifier = Modifier
-                            .size(12.dp)
-                            .clip(CircleShape)
-                            .background(swatch),
+                        modifier =
+                            Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(swatch),
                     )
                     Text(
                         text = color.label,
@@ -252,6 +287,14 @@ fun HighlightColorPillRow(
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                 }
             }
         }
@@ -267,7 +310,12 @@ fun AnnotationEditorSheet(
     mode: AnnotationEditorMode,
     isSaving: Boolean = false,
     onDismiss: () -> Unit,
-    onSaveNewHighlight: (selectedText: String, color: HighlightColor, note: String?, locationLabel: String?) -> Unit = { _, _, _, _ -> },
+    onSaveNewHighlight: (
+        selectedText: String,
+        color: HighlightColor,
+        note: String?,
+        locationLabel: String?,
+    ) -> Unit = { _, _, _, _ -> },
     onUpdateHighlight: (item: AnnotationEntity, color: HighlightColor, note: String) -> Unit = { _, _, _ -> },
     onSaveNewNote: (title: String?, body: String) -> Unit = { _, _ -> },
     onUpdateNote: (item: AnnotationEntity, title: String, body: String) -> Unit = { _, _, _ -> },
@@ -320,40 +368,46 @@ fun AnnotationEditorSheet(
         )
     }
 
-    val sheetTitle = when (mode) {
-        is AnnotationEditorMode.CreateHighlight -> if (mode.quoteText.isNullOrBlank()) "Save Highlighted Quote" else "Highlight with Note"
-        is AnnotationEditorMode.EditHighlight -> "Edit Highlight"
-        is AnnotationEditorMode.CreateNote -> "Add Note"
-        is AnnotationEditorMode.EditNote -> "Edit Note"
-        is AnnotationEditorMode.EditBookmark -> "Rename Bookmark"
-    }
+    val sheetTitle =
+        when (mode) {
+            is AnnotationEditorMode.CreateHighlight ->
+                if (mode.quoteText.isNullOrBlank()) "Save Highlighted Quote" else "Highlight with Note"
+            is AnnotationEditorMode.EditHighlight -> "Edit Highlight"
+            is AnnotationEditorMode.CreateNote -> "Add Note"
+            is AnnotationEditorMode.EditNote -> "Edit Note"
+            is AnnotationEditorMode.EditBookmark -> "Rename Bookmark"
+        }
 
-    val existingItem: AnnotationEntity? = when (mode) {
-        is AnnotationEditorMode.EditHighlight -> mode.item
-        is AnnotationEditorMode.EditNote -> mode.item
-        is AnnotationEditorMode.EditBookmark -> mode.item
-        else -> null
-    }
+    val existingItem: AnnotationEntity? =
+        when (mode) {
+            is AnnotationEditorMode.EditHighlight -> mode.item
+            is AnnotationEditorMode.EditNote -> mode.item
+            is AnnotationEditorMode.EditBookmark -> mode.item
+            else -> null
+        }
 
-    val canSubmit = !isSaving && when (mode) {
-        is AnnotationEditorMode.CreateHighlight -> quoteInput.trim().isNotEmpty()
-        is AnnotationEditorMode.EditHighlight -> true
-        is AnnotationEditorMode.CreateNote,
-        is AnnotationEditorMode.EditNote,
-        -> bodyInput.trim().isNotEmpty()
-        is AnnotationEditorMode.EditBookmark -> titleInput.trim().isNotEmpty()
-    }
+    val canSubmit =
+        !isSaving &&
+            when (mode) {
+                is AnnotationEditorMode.CreateHighlight -> quoteInput.trim().isNotEmpty()
+                is AnnotationEditorMode.EditHighlight -> true
+                is AnnotationEditorMode.CreateNote,
+                is AnnotationEditorMode.EditNote,
+                -> bodyInput.trim().isNotEmpty()
+                is AnnotationEditorMode.EditBookmark -> titleInput.trim().isNotEmpty()
+            }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
@@ -460,9 +514,10 @@ fun AnnotationEditorSheet(
             }
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -489,11 +544,12 @@ fun AnnotationEditorSheet(
                         onClick = {
                             when (mode) {
                                 is AnnotationEditorMode.CreateHighlight -> {
-                                    val loc = if (mode.allowLocationEdit) {
-                                        locationInput.trim().ifEmpty { null }
-                                    } else {
-                                        mode.locationLabel
-                                    }
+                                    val loc =
+                                        if (mode.allowLocationEdit) {
+                                            locationInput.trim().ifEmpty { null }
+                                        } else {
+                                            mode.locationLabel
+                                        }
                                     onSaveNewHighlight(
                                         quoteInput.trim(),
                                         selectedColor,
@@ -539,10 +595,11 @@ private fun QuotePreviewBox(
     ) {
         Row(modifier = Modifier.height(IntrinsicSize.Min)) {
             Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .fillMaxHeight()
-                    .background(accent),
+                modifier =
+                    Modifier
+                        .width(4.dp)
+                        .fillMaxHeight()
+                        .background(accent),
             )
             Text(
                 text = text,
@@ -571,36 +628,42 @@ fun AnnotationCard(
     modifier: Modifier = Modifier,
 ) {
     val isHighlight = annotation.type == AnnotationType.HIGHLIGHT
-    val hlColor = remember(isHighlight, annotation.color) {
-        if (isHighlight) HighlightColor.fromKey(annotation.color) else null
-    }
-    val hasJumpablePosition = remember(annotation.positionJson) {
-        AnnotationHelpers.isJumpablePosition(annotation.positionJson)
-    }
+    val hlColor =
+        remember(isHighlight, annotation.color) {
+            if (isHighlight) HighlightColor.fromKey(annotation.color) else null
+        }
+    val hasJumpablePosition =
+        remember(annotation.positionJson) {
+            AnnotationHelpers.isJumpablePosition(annotation.positionJson)
+        }
     val canJump = onJump != null && hasJumpablePosition
-    val dateLabel = remember(annotation.updatedAt, annotation.createdAt) {
-        AnnotationHelpers.formatShortDate(annotation.updatedAt ?: annotation.createdAt)
-    }
+    val dateLabel =
+        remember(annotation.updatedAt, annotation.createdAt) {
+            AnnotationHelpers.formatShortDate(annotation.updatedAt ?: annotation.createdAt)
+        }
 
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)),
     ) {
         Row(modifier = Modifier.height(IntrinsicSize.Min)) {
             if (hlColor != null) {
                 Box(
-                    modifier = Modifier
-                        .width(4.dp)
-                        .fillMaxHeight()
-                        .background(hlColor.toComposeColor()),
+                    modifier =
+                        Modifier
+                            .width(4.dp)
+                            .fillMaxHeight()
+                            .background(hlColor.toComposeColor()),
                 )
             }
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .then(if (canJump && onJump != null) Modifier.clickable(onClick = onJump) else Modifier)
-                    .padding(14.dp),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .then(if (canJump && onJump != null) Modifier.clickable(onClick = onJump) else Modifier)
+                        .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 // Optional book header for Cross-Library Notebook
@@ -617,9 +680,18 @@ fun AnnotationCard(
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .then(if (onBookClick != null) Modifier.clickable(onClick = onBookClick) else Modifier),
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .then(
+                                        if (onBookClick !=
+                                            null
+                                        ) {
+                                            Modifier.clickable(onClick = onBookClick)
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         KindBadge(annotation = annotation, hlColor = hlColor)
@@ -630,16 +702,18 @@ fun AnnotationCard(
                     AnnotationType.HIGHLIGHT -> {
                         Text(
                             text = annotation.selectedText.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontFamily = FontFamily.Serif,
-                                fontStyle = FontStyle.Normal,
-                            ),
+                            style =
+                                MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = FontFamily.Serif,
+                                    fontStyle = FontStyle.Normal,
+                                    lineHeight = 22.sp,
+                                ),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         if (!annotation.note.isNullOrBlank()) {
                             Text(
                                 text = annotation.note,
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -655,7 +729,7 @@ fun AnnotationCard(
                         }
                         Text(
                             text = annotation.body.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
@@ -672,9 +746,10 @@ fun AnnotationCard(
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
-                                text = annotation.label?.takeIf { it.isNotBlank() }
-                                    ?: annotation.locationLabel
-                                    ?: "Bookmark",
+                                text =
+                                    annotation.label?.takeIf { it.isNotBlank() }
+                                        ?: annotation.locationLabel
+                                        ?: "Bookmark",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -683,21 +758,24 @@ fun AnnotationCard(
                 }
 
                 // Metadata line
-                val metaText = remember(annotation, bookTitle, hlColor, dateLabel) {
-                    buildList {
-                        if (bookTitle.isNullOrBlank() && hlColor != null) add(hlColor.label)
-                        val loc = annotation.locationLabel?.takeIf { it.isNotBlank() }
-                        if (loc != null && !(annotation.type == AnnotationType.BOOKMARK && loc == annotation.label)) {
-                            add(loc)
-                        }
-                        if (!annotation.format.isNullOrBlank()) add(annotation.format.uppercase())
-                        if (dateLabel.isNotBlank()) add(dateLabel)
-                    }.joinToString(" · ")
-                }
+                val metaText =
+                    remember(annotation, bookTitle, hlColor, dateLabel) {
+                        buildList {
+                            if (bookTitle.isNullOrBlank() && hlColor != null) add(hlColor.label)
+                            val loc = annotation.locationLabel?.takeIf { it.isNotBlank() }
+                            if (loc != null &&
+                                !(annotation.type == AnnotationType.BOOKMARK && loc == annotation.label)
+                            ) {
+                                add(loc)
+                            }
+                            if (!annotation.format.isNullOrBlank()) add(annotation.format.uppercase())
+                            if (dateLabel.isNotBlank()) add(dateLabel)
+                        }.joinToString(" · ")
+                    }
                 if (metaText.isNotEmpty()) {
                     Text(
                         text = metaText,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.tabularFigures(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -754,14 +832,23 @@ private fun KindBadge(
     annotation: AnnotationEntity,
     hlColor: HighlightColor?,
 ) {
-    val label = when (annotation.type) {
-        AnnotationType.HIGHLIGHT -> "${hlColor?.label ?: "Amber"} Highlight"
-        AnnotationType.NOTE -> "Note"
-        else -> "Bookmark"
-    }
-    val container = hlColor?.toComposeColor()?.copy(alpha = 0.2f)
-        ?: MaterialTheme.colorScheme.secondaryContainer
-    val content = if (hlColor != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSecondaryContainer
+    val label =
+        when (annotation.type) {
+            AnnotationType.HIGHLIGHT -> "${hlColor?.label ?: "Amber"} Highlight"
+            AnnotationType.NOTE -> "Note"
+            else -> "Bookmark"
+        }
+    val container =
+        hlColor?.toComposeColor()?.copy(alpha = 0.2f)
+            ?: MaterialTheme.colorScheme.secondaryContainer
+    val content =
+        if (hlColor !=
+            null
+        ) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        }
 
     Surface(
         shape = RoundedCornerShape(999.dp),
@@ -809,15 +896,17 @@ fun ReaderNotebookSheet(
         sheetState = sheetState,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 360.dp, max = 640.dp)
-                .navigationBarsPadding(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 360.dp, max = 640.dp)
+                    .navigationBarsPadding(),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -833,11 +922,12 @@ fun ReaderNotebookSheet(
 
             PrimaryTabRow(selectedTabIndex = selectedTabIndex) {
                 ReaderNotebookTab.entries.forEachIndexed { idx, tab ->
-                    val count = when (tab) {
-                        ReaderNotebookTab.BOOKMARKS -> bookmarks.size
-                        ReaderNotebookTab.HIGHLIGHTS -> highlights.size
-                        ReaderNotebookTab.NOTES -> notes.size
-                    }
+                    val count =
+                        when (tab) {
+                            ReaderNotebookTab.BOOKMARKS -> bookmarks.size
+                            ReaderNotebookTab.HIGHLIGHTS -> highlights.size
+                            ReaderNotebookTab.NOTES -> notes.size
+                        }
                     Tab(
                         selected = selectedTabIndex == idx,
                         onClick = { selectedTabIndex = idx },
@@ -978,11 +1068,12 @@ fun ReaderNotebookSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = if (hasCurrentPosition && currentLocationLabel.isNotBlank()) {
-                                            "Anchored to: $currentLocationLabel"
-                                        } else {
-                                            "Book-level note"
-                                        },
+                                        text =
+                                            if (hasCurrentPosition && currentLocationLabel.isNotBlank()) {
+                                                "Anchored to: $currentLocationLabel"
+                                            } else {
+                                                "Book-level note"
+                                            },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -1050,34 +1141,26 @@ fun BookDetailNotebookSection(
     var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0=Highlights, 1=Notes, 2=Bookmarks
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Notebook (${annotations.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "Highlights, personal notes, and saved bookmarks",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (annotations.isNotEmpty()) {
-                OutlinedButton(
-                    onClick = onExportMarkdown,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Markdown", style = MaterialTheme.typography.labelMedium)
-                }
-            }
-        }
+        MythosSectionHeader(
+            title = "Notebook",
+            count = annotations.size,
+            subtitle = "Highlights, personal notes, and saved bookmarks",
+            trailing =
+                if (annotations.isNotEmpty()) {
+                    {
+                        OutlinedButton(
+                            onClick = onExportMarkdown,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Markdown", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                } else {
+                    null
+                },
+        )
 
         PrimaryTabRow(selectedTabIndex = selectedTab) {
             Tab(
@@ -1100,7 +1183,11 @@ fun BookDetailNotebookSection(
         when (selectedTab) {
             0 -> {
                 if (highlights.isEmpty()) {
-                    EmptyStateCard("No highlights yet. Select text in the reader or save a memorable quote below.")
+                    EmptyStateCard(
+                        title = "No Highlights Yet",
+                        message = "Select text in the reader or save a memorable quote below.",
+                        icon = Icons.Rounded.FormatQuote,
+                    )
                 } else {
                     highlights.forEach { hl ->
                         AnnotationCard(
@@ -1123,7 +1210,11 @@ fun BookDetailNotebookSection(
 
             1 -> {
                 if (notes.isEmpty()) {
-                    EmptyStateCard("No notes for this book yet. Write a quick thought or review below.")
+                    EmptyStateCard(
+                        title = "No Notes Yet",
+                        message = "Write a quick thought, theme, or review for this book below.",
+                        icon = Icons.Rounded.EditNote,
+                    )
                 } else {
                     notes.forEach { note ->
                         AnnotationCard(
@@ -1146,7 +1237,11 @@ fun BookDetailNotebookSection(
 
             2 -> {
                 if (bookmarks.isEmpty()) {
-                    EmptyStateCard("No bookmarks saved yet. Tap the bookmark icon while reading to mark your place.")
+                    EmptyStateCard(
+                        title = "No Bookmarks Yet",
+                        message = "Tap the bookmark icon while reading to mark your place.",
+                        icon = Icons.Rounded.BookmarkBorder,
+                    )
                 } else {
                     bookmarks.forEach { bm ->
                         AnnotationCard(
@@ -1188,32 +1283,35 @@ fun PersonalNotebookSection(
     val noteCount = countsByType[AnnotationType.NOTE] ?: 0
     val bookmarkCount = countsByType[AnnotationType.BOOKMARK] ?: 0
 
-    val booksWithAnnotations = remember(annotations, booksById) {
-        annotations.groupingBy { it.bookId }
-            .eachCount()
-            .entries
-            .mapNotNull { (bid, cnt) ->
-                val title = booksById[bid]?.title ?: return@mapNotNull null
-                Triple(bid, title, cnt)
-            }
-            .sortedBy { it.second.lowercase() }
-    }
+    val booksWithAnnotations =
+        remember(annotations, booksById) {
+            annotations
+                .groupingBy { it.bookId }
+                .eachCount()
+                .entries
+                .mapNotNull { (bid, cnt) ->
+                    val title = booksById[bid]?.title ?: return@mapNotNull null
+                    Triple(bid, title, cnt)
+                }.sortedBy { it.second.lowercase() }
+        }
 
-    val filtered = remember(annotations, booksById, typeFilter, colorFilter, bookIdFilter, searchQuery) {
-        AnnotationHelpers.filterAnnotations(
-            items = annotations,
-            booksById = booksById,
-            typeFilter = typeFilter,
-            colorFilter = colorFilter,
-            bookIdFilter = bookIdFilter,
-            query = searchQuery,
-        )
-    }
+    val filtered =
+        remember(annotations, booksById, typeFilter, colorFilter, bookIdFilter, searchQuery) {
+            AnnotationHelpers.filterAnnotations(
+                items = annotations,
+                booksById = booksById,
+                typeFilter = typeFilter,
+                colorFilter = colorFilter,
+                bookIdFilter = bookIdFilter,
+                query = searchQuery,
+            )
+        }
 
-    val hasActiveFilter = typeFilter != NotebookTypeFilter.ALL ||
-        colorFilter != null ||
-        bookIdFilter != null ||
-        searchQuery.isNotBlank()
+    val hasActiveFilter =
+        typeFilter != NotebookTypeFilter.ALL ||
+            colorFilter != null ||
+            bookIdFilter != null ||
+            searchQuery.isNotBlank()
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
@@ -1224,12 +1322,13 @@ fun PersonalNotebookSection(
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(NotebookTypeFilter.entries) { filter ->
-                    val count = when (filter) {
-                        NotebookTypeFilter.ALL -> annotations.size
-                        NotebookTypeFilter.HIGHLIGHT -> highlightCount
-                        NotebookTypeFilter.NOTE -> noteCount
-                        NotebookTypeFilter.BOOKMARK -> bookmarkCount
-                    }
+                    val count =
+                        when (filter) {
+                            NotebookTypeFilter.ALL -> annotations.size
+                            NotebookTypeFilter.HIGHLIGHT -> highlightCount
+                            NotebookTypeFilter.NOTE -> noteCount
+                            NotebookTypeFilter.BOOKMARK -> bookmarkCount
+                        }
                     FilterChip(
                         selected = typeFilter == filter,
                         onClick = {
@@ -1266,7 +1365,11 @@ fun PersonalNotebookSection(
                                 selected = bookIdFilter != null,
                                 onClick = { bookMenuExpanded = true },
                                 leadingIcon = {
-                                    Icon(Icons.Rounded.FilterList, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(
+                                        Icons.Rounded.FilterList,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
                                 },
                                 label = {
                                     Text(
@@ -1289,7 +1392,13 @@ fun PersonalNotebookSection(
                                 )
                                 booksWithAnnotations.forEach { (bid, title, cnt) ->
                                     DropdownMenuItem(
-                                        text = { Text("$title ($cnt)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        text = {
+                                            Text(
+                                                "$title ($cnt)",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
                                         onClick = {
                                             bookIdFilter = bid
                                             bookMenuExpanded = false
@@ -1333,10 +1442,11 @@ fun PersonalNotebookSection(
                                 },
                                 leadingIcon = {
                                     Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(c.toComposeColor()),
+                                        modifier =
+                                            Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(c.toComposeColor()),
                                     )
                                 },
                                 label = { Text(c.label) },
@@ -1350,11 +1460,26 @@ fun PersonalNotebookSection(
         if (filtered.isEmpty()) {
             item {
                 EmptyStateCard(
-                    if (hasActiveFilter) {
-                        "No matching notebook entries. Try adjusting your search words, color filter, or book filter."
-                    } else {
-                        "Your notebook is empty. Highlight passages while reading, bookmark pages, or jot down notes and they will appear here."
-                    },
+                    title = if (hasActiveFilter) "No Matching Entries" else "Your Notebook Is Empty",
+                    message =
+                        if (hasActiveFilter) {
+                            "Try adjusting your search words, color filter, or book filter."
+                        } else {
+                            "Highlight passages while reading, bookmark pages, or jot down notes and they will appear here."
+                        },
+                    icon = Icons.Rounded.FormatQuote,
+                    actionLabel = if (hasActiveFilter) "Reset Filters" else null,
+                    onAction =
+                        if (hasActiveFilter) {
+                            {
+                                typeFilter = NotebookTypeFilter.ALL
+                                colorFilter = null
+                                bookIdFilter = null
+                                searchQuery = ""
+                            }
+                        } else {
+                            null
+                        },
                 )
             }
         } else {
