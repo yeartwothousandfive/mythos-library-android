@@ -19,8 +19,8 @@ The response (`SyncResponseDto`) is applied inside one Room transaction:
 | Field | Handling |
 |-------|----------|
 | `ok` | Currently informational; the client does not reject `ok:false` (Phase 2 hardening). |
-| `existing_book_ids` | The authoritative book list. **Empty list ⇒ `clearAllBooks()`**; otherwise `deleteBooksNotIn(ids)`. Note: an absent field deserializes to an empty list today, so a partial payload can wipe the library (Phase 2 fix). |
-| `books[]` | Upserted into `books` and `book_files`. Each book's `progress_by_format` becomes `reading_progress` rows. |
+| `existing_book_ids` | The authoritative book list. **Empty list ⇒ `clearAllBooks()`**; otherwise local book IDs absent from `existing_book_ids` are deleted in ≤900-ID chunks (`deleteBooksByIds`) so libraries with ≥1,000 books stay under SQLite's variable limit. Note: an absent field still deserializes to an empty list today (Phase 2 fix). |
+| `books[]` | Upserted into `books` via `@Upsert` (in-place update without deleting parent rows or cascade-wiping child rows) and `book_files`. Each book's `progress_by_format` becomes `reading_progress` rows. |
 | `full_sync` | When true, **all annotations are cleared** before the payload's annotations are upserted. Defaults to `true` when absent. |
 | `annotations` | Bookmarks/highlights/notes upserted by `(type, id)` composite key. |
 | `collections`, `series`, `smart_shelves` | Fully replaced every sync (clear + upsert). |
@@ -40,10 +40,9 @@ Incoming `reading_progress` rows only overwrite local rows when
   `T`→space and dropping a trailing `Z`).
 
 This prevents a `/api/v1/sync` snapshot taken before an in-flight `POST /progress` commit from
-downgrading newer server-confirmed progress. Known caveat: the book upsert runs with
-`OnConflictStrategy.REPLACE` in the same transaction *before* the progress snapshot is read, and
-`reading_progress` has a `CASCADE` foreign key to `books`; replacing the parent row can delete the
-progress row first (Phase 1 COR-01).
+downgrading newer server-confirmed progress. Existing progress timestamps are snapshotted before
+upserting books, and `upsertBooks` uses `@Upsert` (UPDATE on conflict, never DELETE+INSERT) so
+`reading_progress` and `book_files` foreign-key cascades are not triggered.
 
 ## Push: outbox lifecycle
 
@@ -53,6 +52,11 @@ Reader / UI mutation
         └─ scheduleBackgroundOutboxFlush() → unique WorkManager job "mythos_sync_outbox" (REPLACE)
              └─ SyncOutboxWorker → SyncManager.drainOutbox() (also called at the start of syncNow)
 ```
+
+`syncNow()` and `drainOutbox()` are serialized via `syncMutex` and `outboxMutex` (strictly
+ordered `syncMutex → outboxMutex`) so overlapping syncs or background worker runs cannot replay
+the same mutation twice. `drainOutbox()` hydrates `SecureAuthStore.currentSession()` before
+calling `/api/v1/*` so cold-process WorkManager runs have the server URL and Bearer token loaded.
 
 `drainOutbox()` processes rows oldest-first (`createdAtEpochMs, id`):
 
@@ -109,7 +113,6 @@ formats remain comparable. Device clocks are never used as the authoritative pro
 
 ## Known gaps (tracked in `plans/FUTURE-FIXES.md`)
 
-- `ok:false` and absent `full_sync`/`existing_book_ids` can trigger destructive branches (Phase 2).
-- Concurrent `drainOutbox` runs are not serialized; `deleteBooksNotIn` can exceed SQLite's variable
-  limit with >999 books (Phase 1).
-- Superseded progress mutations are not coalesced before draining (Phase 2).
+- `ok:false` and absent `full_sync`/`existing_book_ids` can trigger destructive branches (Phase 2, `COR-02`).
+- Superseded progress/status/rating mutations are not coalesced before draining (Phase 2, `COR-03`/`PERF-08`).
+- Terminal 4xx and corrupt JSON outbox rows are not yet dropped or retry-capped (Phase 2, `COR-14`).
