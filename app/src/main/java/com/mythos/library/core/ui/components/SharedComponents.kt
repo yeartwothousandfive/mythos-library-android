@@ -56,7 +56,10 @@ import com.mythos.library.core.ui.theme.MythosSpacing
 import com.mythos.library.core.ui.theme.tabularFigures
 
 /** Resolves a book cover path (relative or absolute) against the configured server URL. */
-fun resolveCoverUrl(serverUrl: String, coverPath: String?): String? {
+fun resolveCoverUrl(
+    serverUrl: String,
+    coverPath: String?,
+): String? {
     if (coverPath.isNullOrBlank() || serverUrl.isBlank()) return null
     return if (coverPath.startsWith("http://") || coverPath.startsWith("https://")) {
         coverPath
@@ -66,14 +69,15 @@ fun resolveCoverUrl(serverUrl: String, coverPath: String?): String? {
 }
 
 /** Human-readable reading status label shared across Library and Book Detail screens. */
-fun formatStatusLabel(status: String): String = when (status) {
-    "not_started" -> "Unread"
-    "reading" -> "Reading"
-    "paused" -> "Paused"
-    "finished" -> "Finished"
-    "abandoned" -> "Abandoned"
-    else -> status.replaceFirstChar { it.uppercase() }
-}
+fun formatStatusLabel(status: String): String =
+    when (status) {
+        "not_started" -> "Unread"
+        "reading" -> "Reading"
+        "paused" -> "Paused"
+        "finished" -> "Finished"
+        "abandoned" -> "Abandoned"
+        else -> status.replaceFirstChar { it.uppercase() }
+    }
 
 /** Canonical Compose swatch color for a Mythos [HighlightColor]. */
 fun HighlightColor.toComposeColor(): Color = Color(swatchArgb)
@@ -135,9 +139,10 @@ fun MythosSectionHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .semantics(mergeDescendants = true) { heading() },
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .semantics(mergeDescendants = true) { heading() },
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Row(
@@ -243,17 +248,19 @@ fun EmptyStateCard(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = MythosSpacing.lg, vertical = MythosSpacing.lg),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = MythosSpacing.lg, vertical = MythosSpacing.lg),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(MythosSpacing.xs),
         ) {
             Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)),
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -356,12 +363,13 @@ fun MythosSearchField(
         },
         singleLine = true,
         shape = RoundedCornerShape(MythosRadius.xl),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
-        ),
+        colors =
+            OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
+            ),
         modifier = modifier,
     )
 }
@@ -397,11 +405,12 @@ fun ConfirmActionDialog(
         confirmButton = {
             TextButton(
                 onClick = onConfirm,
-                colors = if (isDestructive) {
-                    ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                } else {
-                    ButtonDefaults.textButtonColors()
-                },
+                colors =
+                    if (isDestructive) {
+                        ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    } else {
+                        ButtonDefaults.textButtonColors()
+                    },
             ) {
                 Text(confirmLabel, fontWeight = FontWeight.SemiBold)
             }
@@ -433,16 +442,16 @@ fun RoundedSquareIconButton(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier
-            .defaultMinSize(minWidth = MythosSpacing.touchTarget, minHeight = MythosSpacing.touchTarget)
-            .clip(RoundedCornerShape(cornerRadius))
-            .clickable(
-                enabled = enabled,
-                role = Role.Button,
-                onClickLabel = contentDescription,
-                onClick = onClick,
-            )
-            .semantics { this.contentDescription = contentDescription },
+        modifier =
+            modifier
+                .defaultMinSize(minWidth = MythosSpacing.touchTarget, minHeight = MythosSpacing.touchTarget)
+                .clip(RoundedCornerShape(cornerRadius))
+                .clickable(
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClickLabel = contentDescription,
+                    onClick = onClick,
+                ).semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
         Surface(
@@ -480,12 +489,13 @@ fun LabeledToolbarButton(
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier
-            .defaultMinSize(minWidth = MythosSpacing.touchTarget, minHeight = MythosSpacing.touchTarget)
-            .clip(RoundedCornerShape(MythosRadius.sm))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(vertical = 6.dp, horizontal = 4.dp)
-            .semantics(mergeDescendants = true) {},
+        modifier =
+            modifier
+                .defaultMinSize(minWidth = MythosSpacing.touchTarget, minHeight = MythosSpacing.touchTarget)
+                .clip(RoundedCornerShape(MythosRadius.sm))
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .padding(vertical = 6.dp, horizontal = 4.dp)
+                .semantics(mergeDescendants = true) {},
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
     ) {

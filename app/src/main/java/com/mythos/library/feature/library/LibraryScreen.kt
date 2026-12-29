@@ -41,7 +41,9 @@ import com.mythos.library.core.ui.theme.MythosLayout
 import com.mythos.library.core.ui.theme.MythosSpacing
 import com.mythos.library.core.ui.theme.tabularFigures
 
-private enum class LibraryFilter(val label: String) {
+private enum class LibraryFilter(
+    val label: String,
+) {
     ALL("All"),
     READING("Reading"),
     FAVORITES("Favorites"),
@@ -63,33 +65,37 @@ fun LibraryScreen(
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
     var gridView by rememberSaveable { mutableStateOf(true) }
 
-    val filterCounts = remember(allBooks, downloadedBookIds) {
-        mapOf(
-            LibraryFilter.ALL to allBooks.size,
-            LibraryFilter.READING to allBooks.count { it.readingStatus == "reading" },
-            LibraryFilter.FAVORITES to allBooks.count { it.isFavorite },
-            LibraryFilter.DOWNLOADED to allBooks.count { it.id in downloadedBookIds },
-            LibraryFilter.FINISHED to allBooks.count { it.readingStatus == "finished" },
-        )
-    }
-
-    val filtered = remember(allBooks, downloadedBookIds, query, filter) {
-        val q = query.trim()
-        allBooks.filter { book ->
-            val matchesFilter = when (filter) {
-                LibraryFilter.ALL -> true
-                LibraryFilter.READING -> book.readingStatus == "reading"
-                LibraryFilter.FAVORITES -> book.isFavorite
-                LibraryFilter.DOWNLOADED -> book.id in downloadedBookIds
-                LibraryFilter.FINISHED -> book.readingStatus == "finished"
-            }
-            val matchesQuery = q.isEmpty() ||
-                book.title.contains(q, ignoreCase = true) ||
-                book.authorsDisplay.contains(q, ignoreCase = true) ||
-                (book.seriesName?.contains(q, ignoreCase = true) == true)
-            matchesFilter && matchesQuery
+    val filterCounts =
+        remember(allBooks, downloadedBookIds) {
+            mapOf(
+                LibraryFilter.ALL to allBooks.size,
+                LibraryFilter.READING to allBooks.count { it.readingStatus == "reading" },
+                LibraryFilter.FAVORITES to allBooks.count { it.isFavorite },
+                LibraryFilter.DOWNLOADED to allBooks.count { it.id in downloadedBookIds },
+                LibraryFilter.FINISHED to allBooks.count { it.readingStatus == "finished" },
+            )
         }
-    }
+
+    val filtered =
+        remember(allBooks, downloadedBookIds, query, filter) {
+            val q = query.trim()
+            allBooks.filter { book ->
+                val matchesFilter =
+                    when (filter) {
+                        LibraryFilter.ALL -> true
+                        LibraryFilter.READING -> book.readingStatus == "reading"
+                        LibraryFilter.FAVORITES -> book.isFavorite
+                        LibraryFilter.DOWNLOADED -> book.id in downloadedBookIds
+                        LibraryFilter.FINISHED -> book.readingStatus == "finished"
+                    }
+                val matchesQuery =
+                    q.isEmpty() ||
+                        book.title.contains(q, ignoreCase = true) ||
+                        book.authorsDisplay.contains(q, ignoreCase = true) ||
+                        (book.seriesName?.contains(q, ignoreCase = true) == true)
+                matchesFilter && matchesQuery
+            }
+        }
 
     val hasActiveFilter = filter != LibraryFilter.ALL || query.isNotBlank()
 
@@ -103,19 +109,21 @@ fun LibraryScreen(
             contentAlignment = Alignment.TopCenter,
         ) {
             Column(
-                modifier = Modifier
-                    .widthIn(max = MythosLayout.contentMaxWidth)
-                    .fillMaxSize(),
+                modifier =
+                    Modifier
+                        .widthIn(max = MythosLayout.contentMaxWidth)
+                        .fillMaxSize(),
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            start = MythosSpacing.md,
-                            end = MythosSpacing.sm,
-                            top = MythosSpacing.sm,
-                            bottom = MythosSpacing.xs,
-                        ),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = MythosSpacing.md,
+                                end = MythosSpacing.sm,
+                                top = MythosSpacing.sm,
+                                bottom = MythosSpacing.xs,
+                            ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(MythosSpacing.xs),
                 ) {
@@ -158,18 +166,20 @@ fun LibraryScreen(
 
                 if (filtered.isEmpty()) {
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(MythosSpacing.lg),
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .padding(MythosSpacing.lg),
                         contentAlignment = Alignment.Center,
                     ) {
                         EmptyStateCard(
                             title = if (hasActiveFilter) "No Matching Books" else "No Books Yet",
-                            message = if (hasActiveFilter) {
-                                "Try clearing your search or switching filters to browse the rest of your library."
-                            } else {
-                                "Pull down to sync with your Mythos server or upload books from the Downloads tab."
-                            },
+                            message =
+                                if (hasActiveFilter) {
+                                    "Try clearing your search or switching filters to browse the rest of your library."
+                                } else {
+                                    "Pull down to sync with your Mythos server or upload books from the Downloads tab."
+                                },
                             icon = Icons.Rounded.SearchOff,
                             actionLabel = if (hasActiveFilter) "Clear Filters" else "Sync Now",
                             onAction = {
@@ -185,10 +195,11 @@ fun LibraryScreen(
                 } else if (gridView) {
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = 152.dp),
-                        contentPadding = PaddingValues(
-                            horizontal = MythosSpacing.md,
-                            vertical = MythosSpacing.sm,
-                        ),
+                        contentPadding =
+                            PaddingValues(
+                                horizontal = MythosSpacing.md,
+                                vertical = MythosSpacing.sm,
+                            ),
                         horizontalArrangement = Arrangement.spacedBy(MythosSpacing.sm),
                         verticalArrangement = Arrangement.spacedBy(MythosSpacing.sm),
                         modifier = Modifier.fillMaxSize(),
@@ -204,10 +215,11 @@ fun LibraryScreen(
                     }
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(
-                            horizontal = MythosSpacing.md,
-                            vertical = MythosSpacing.sm,
-                        ),
+                        contentPadding =
+                            PaddingValues(
+                                horizontal = MythosSpacing.md,
+                                vertical = MythosSpacing.sm,
+                            ),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {

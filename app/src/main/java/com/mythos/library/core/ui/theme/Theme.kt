@@ -37,14 +37,15 @@ fun MythosTheme(
     content: @Composable () -> Unit,
 ) {
     val useDynamicColor = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val colorScheme = when {
-        useDynamicColor -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val colorScheme =
+        when {
+            useDynamicColor -> {
+                val context = LocalContext.current
+                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            }
+            darkTheme -> MythosDarkColorScheme
+            else -> MythosLightColorScheme
         }
-        darkTheme -> MythosDarkColorScheme
-        else -> MythosLightColorScheme
-    }
 
     val brandColors = MythosBrandColors(isDynamicColorActive = useDynamicColor)
     val reducedMotion = rememberReducedMotionEnabled()

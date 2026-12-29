@@ -80,21 +80,23 @@ fun BrowseScreen(
         contentAlignment = Alignment.TopCenter,
     ) {
         Column(
-            modifier = Modifier
-                .widthIn(max = MythosLayout.contentMaxWidth)
-                .fillMaxSize(),
+            modifier =
+                Modifier
+                    .widthIn(max = MythosLayout.contentMaxWidth)
+                    .fillMaxSize(),
         ) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = MythosSpacing.md, vertical = MythosSpacing.sm),
                 horizontalArrangement = Arrangement.spacedBy(MythosSpacing.xs),
             ) {
                 items(BrowseSection.entries) { item ->
-                    val count = when (item) {
-                        BrowseSection.COLLECTIONS -> collections.size
-                        BrowseSection.SERIES -> series.size
-                        BrowseSection.SMART_SHELVES -> smartShelves.size
-                        BrowseSection.NOTEBOOK -> annotations.size
-                    }
+                    val count =
+                        when (item) {
+                            BrowseSection.COLLECTIONS -> collections.size
+                            BrowseSection.SERIES -> series.size
+                            BrowseSection.SMART_SHELVES -> smartShelves.size
+                            BrowseSection.NOTEBOOK -> annotations.size
+                        }
                     FilterChip(
                         selected = section == item,
                         onClick = { section = item },
@@ -127,10 +129,11 @@ fun BrowseScreen(
                 )
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(
-                        horizontal = MythosSpacing.md,
-                        vertical = MythosSpacing.xs,
-                    ),
+                    contentPadding =
+                        PaddingValues(
+                            horizontal = MythosSpacing.md,
+                            vertical = MythosSpacing.xs,
+                        ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
@@ -140,8 +143,9 @@ fun BrowseScreen(
                                 item {
                                     EmptyStateCard(
                                         title = "No Collections Yet",
-                                        message = "Collections curated on your Mythos Library server " +
-                                            "will appear here after syncing.",
+                                        message =
+                                            "Collections curated on your Mythos Library server " +
+                                                "will appear here after syncing.",
                                         icon = Icons.Rounded.CollectionsBookmark,
                                     )
                                 }
@@ -162,8 +166,9 @@ fun BrowseScreen(
                                 item {
                                     EmptyStateCard(
                                         title = "No Series Yet",
-                                        message = "Multi-volume book series from your catalog " +
-                                            "will appear here automatically.",
+                                        message =
+                                            "Multi-volume book series from your catalog " +
+                                                "will appear here automatically.",
                                         icon = Icons.Rounded.Layers,
                                     )
                                 }
@@ -184,8 +189,9 @@ fun BrowseScreen(
                                 item {
                                     EmptyStateCard(
                                         title = "No Smart Shelves",
-                                        message = "Create rule-based shelves on your Mythos web server " +
-                                            "to see dynamic book lists here.",
+                                        message =
+                                            "Create rule-based shelves on your Mythos web server " +
+                                                "to see dynamic book lists here.",
                                         icon = Icons.Rounded.AutoAwesome,
                                     )
                                 }
@@ -220,17 +226,19 @@ private fun BrowseCard(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(MythosSpacing.md),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(MythosSpacing.md),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(MythosSpacing.sm),
         ) {
             Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(MythosRadius.sm))
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)),
+                modifier =
+                    Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(MythosRadius.sm))
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(

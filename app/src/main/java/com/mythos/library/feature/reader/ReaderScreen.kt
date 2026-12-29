@@ -101,11 +101,9 @@ import kotlin.math.roundToInt
 private val REFLOWABLE_BOOK_FORMATS = setOf("epub", "mobi", "azw", "azw3", "kf8")
 private val LISTEN_SUPPORTED_FORMATS = REFLOWABLE_BOOK_FORMATS + "txt"
 
-private fun isReflowableBookFormat(format: String?): Boolean =
-    format?.lowercase() in REFLOWABLE_BOOK_FORMATS
+private fun isReflowableBookFormat(format: String?): Boolean = format?.lowercase() in REFLOWABLE_BOOK_FORMATS
 
-private fun supportsListenMode(format: String?): Boolean =
-    format?.lowercase() in LISTEN_SUPPORTED_FORMATS
+private fun supportsListenMode(format: String?): Boolean = format?.lowercase() in LISTEN_SUPPORTED_FORMATS
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -167,56 +165,61 @@ fun ReaderScreen(
     }
 
     val currentState by rememberUpdatedState(state)
-    val handleHighlightSelection: (ReaderHighlightSelection) -> Unit = remember(viewModel) {
-        { sel ->
-            val st = currentState
-            val book = st.book
-            if (book != null) {
-                if (sel.openNoteEditor) {
-                    editorMode = AnnotationEditorMode.CreateHighlight(
-                        bookId = book.id,
-                        fileId = st.file?.id,
-                        format = st.file?.format,
-                        quoteText = sel.selectedText,
-                        positionJson = sel.positionJson,
-                        locationLabel = sel.locationLabel,
-                        initialColor = sel.color,
-                    )
-                } else {
-                    viewModel.createHighlight(
-                        selectedText = sel.selectedText,
-                        color = sel.color,
-                        note = null,
-                        positionJson = sel.positionJson,
-                        locationLabel = sel.locationLabel,
-                    )
+    val handleHighlightSelection: (ReaderHighlightSelection) -> Unit =
+        remember(viewModel) {
+            { sel ->
+                val st = currentState
+                val book = st.book
+                if (book != null) {
+                    if (sel.openNoteEditor) {
+                        editorMode =
+                            AnnotationEditorMode.CreateHighlight(
+                                bookId = book.id,
+                                fileId = st.file?.id,
+                                format = st.file?.format,
+                                quoteText = sel.selectedText,
+                                positionJson = sel.positionJson,
+                                locationLabel = sel.locationLabel,
+                                initialColor = sel.color,
+                            )
+                    } else {
+                        viewModel.createHighlight(
+                            selectedText = sel.selectedText,
+                            color = sel.color,
+                            note = null,
+                            positionJson = sel.positionJson,
+                            locationLabel = sel.locationLabel,
+                        )
+                    }
                 }
             }
         }
-    }
 
-    val handleInlineHighlightClick: (Long) -> Unit = remember(viewModel) {
-        { highlightId ->
-            viewModel.findHighlightById(highlightId)?.let { hl ->
-                editorMode = AnnotationEditorMode.EditHighlight(hl)
+    val handleInlineHighlightClick: (Long) -> Unit =
+        remember(viewModel) {
+            { highlightId ->
+                viewModel.findHighlightById(highlightId)?.let { hl ->
+                    editorMode = AnnotationEditorMode.EditHighlight(hl)
+                }
             }
         }
-    }
 
-    val isBookmarked = remember(state.bookmarks, state.currentPositionJson, state.currentPercent) {
-        state.isNearCurrentBookmark
-    }
+    val isBookmarked =
+        remember(state.bookmarks, state.currentPositionJson, state.currentPercent) {
+            state.isNearCurrentBookmark
+        }
 
-    val handleBookmarkClick: () -> Unit = remember(viewModel, isBookmarked) {
-        {
-            if (isBookmarked) {
-                notebookInitialTab = ReaderNotebookTab.BOOKMARKS
-                showNotebookSheet = true
-            } else {
-                viewModel.addBookmarkHere()
+    val handleBookmarkClick: () -> Unit =
+        remember(viewModel, isBookmarked) {
+            {
+                if (isBookmarked) {
+                    notebookInitialTab = ReaderNotebookTab.BOOKMARKS
+                    showNotebookSheet = true
+                } else {
+                    viewModel.addBookmarkHere()
+                }
             }
         }
-    }
 
     // 409 Conflict cross-device progress resolution dialog
     val conflict = state.conflictProgress
@@ -260,9 +263,10 @@ fun ReaderScreen(
             }
             state.error != null -> {
                 Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -276,74 +280,79 @@ fun ReaderScreen(
                 val localFile = state.localFile!!
                 val fmt = file.format.lowercase()
                 when {
-                    fmt in REFLOWABLE_BOOK_FORMATS -> EpubMobiReaderView(
-                        localFile = localFile,
-                        filename = file.originalFilename,
-                        initialPositionJson = state.initialPositionJson,
-                        jumpPositionJson = state.jumpPositionJson,
-                        theme = state.theme,
-                        fontSizeSp = state.fontSizeSp,
-                        continuousScroll = state.continuousScroll,
-                        highlights = state.highlights,
-                        activeSpokenSpan = activeSpokenSpan,
-                        chromeVisible = showChrome,
-                        onBookLoaded = viewModel::onReflowableBookLoaded,
-                        onLocatorChanged = viewModel::onReflowableLocatorChanged,
-                        onRelocate = viewModel::onPositionChanged,
-                        onCenterTap = { showChrome = !showChrome },
-                        onJumpConsumed = viewModel::consumeJumpPosition,
-                        onHighlightSelection = handleHighlightSelection,
-                        onHighlightClick = handleInlineHighlightClick,
-                        onSelectionCopied = viewModel::notifyCopiedToClipboard,
-                        onLog = viewModel::logEngineEvent,
-                    )
-                    fmt == "pdf" -> PdfBookReaderView(
-                        localFile = localFile,
-                        initialPositionJson = state.initialPositionJson,
-                        jumpPositionJson = state.jumpPositionJson,
-                        theme = state.theme,
-                        onPageMeta = viewModel::onPageMetaUpdated,
-                        onRelocate = viewModel::onPositionChanged,
-                        onCenterTap = { showChrome = !showChrome },
-                        onJumpConsumed = viewModel::consumeJumpPosition,
-                        onLog = viewModel::logEngineEvent,
-                    )
-                    fmt == "cbz" -> CbzBookReaderView(
-                        localFile = localFile,
-                        initialPositionJson = state.initialPositionJson,
-                        jumpPositionJson = state.jumpPositionJson,
-                        rtl = state.comicRtl,
-                        theme = state.theme,
-                        onPageMeta = viewModel::onPageMetaUpdated,
-                        onRelocate = viewModel::onPositionChanged,
-                        onCenterTap = { showChrome = !showChrome },
-                        onJumpConsumed = viewModel::consumeJumpPosition,
-                        onLog = viewModel::logEngineEvent,
-                    )
-                    fmt == "txt" -> TxtBookReaderView(
-                        localFile = localFile,
-                        initialPositionJson = state.initialPositionJson,
-                        jumpPositionJson = state.jumpPositionJson,
-                        theme = state.theme,
-                        fontSizeSp = state.fontSizeSp,
-                        highlights = state.highlights,
-                        activeSpokenSpan = activeSpokenSpan,
-                        chromeVisible = showChrome,
-                        onTxtLoaded = viewModel::onTxtBookLoaded,
-                        onPageMeta = viewModel::onPageMetaUpdated,
-                        onRelocate = viewModel::onPositionChanged,
-                        onCenterTap = { showChrome = !showChrome },
-                        onJumpConsumed = viewModel::consumeJumpPosition,
-                        onHighlightSelection = handleHighlightSelection,
-                        onHighlightClick = handleInlineHighlightClick,
-                        onSelectionCopied = viewModel::notifyCopiedToClipboard,
-                        onLog = viewModel::logEngineEvent,
-                    )
+                    fmt in REFLOWABLE_BOOK_FORMATS ->
+                        EpubMobiReaderView(
+                            localFile = localFile,
+                            filename = file.originalFilename,
+                            initialPositionJson = state.initialPositionJson,
+                            jumpPositionJson = state.jumpPositionJson,
+                            theme = state.theme,
+                            fontSizeSp = state.fontSizeSp,
+                            continuousScroll = state.continuousScroll,
+                            highlights = state.highlights,
+                            activeSpokenSpan = activeSpokenSpan,
+                            chromeVisible = showChrome,
+                            onBookLoaded = viewModel::onReflowableBookLoaded,
+                            onLocatorChanged = viewModel::onReflowableLocatorChanged,
+                            onRelocate = viewModel::onPositionChanged,
+                            onCenterTap = { showChrome = !showChrome },
+                            onJumpConsumed = viewModel::consumeJumpPosition,
+                            onHighlightSelection = handleHighlightSelection,
+                            onHighlightClick = handleInlineHighlightClick,
+                            onSelectionCopied = viewModel::notifyCopiedToClipboard,
+                            onLog = viewModel::logEngineEvent,
+                        )
+                    fmt == "pdf" ->
+                        PdfBookReaderView(
+                            localFile = localFile,
+                            initialPositionJson = state.initialPositionJson,
+                            jumpPositionJson = state.jumpPositionJson,
+                            theme = state.theme,
+                            onPageMeta = viewModel::onPageMetaUpdated,
+                            onRelocate = viewModel::onPositionChanged,
+                            onCenterTap = { showChrome = !showChrome },
+                            onJumpConsumed = viewModel::consumeJumpPosition,
+                            onLog = viewModel::logEngineEvent,
+                        )
+                    fmt == "cbz" ->
+                        CbzBookReaderView(
+                            localFile = localFile,
+                            initialPositionJson = state.initialPositionJson,
+                            jumpPositionJson = state.jumpPositionJson,
+                            rtl = state.comicRtl,
+                            theme = state.theme,
+                            onPageMeta = viewModel::onPageMetaUpdated,
+                            onRelocate = viewModel::onPositionChanged,
+                            onCenterTap = { showChrome = !showChrome },
+                            onJumpConsumed = viewModel::consumeJumpPosition,
+                            onLog = viewModel::logEngineEvent,
+                        )
+                    fmt == "txt" ->
+                        TxtBookReaderView(
+                            localFile = localFile,
+                            initialPositionJson = state.initialPositionJson,
+                            jumpPositionJson = state.jumpPositionJson,
+                            theme = state.theme,
+                            fontSizeSp = state.fontSizeSp,
+                            highlights = state.highlights,
+                            activeSpokenSpan = activeSpokenSpan,
+                            chromeVisible = showChrome,
+                            onTxtLoaded = viewModel::onTxtBookLoaded,
+                            onPageMeta = viewModel::onPageMetaUpdated,
+                            onRelocate = viewModel::onPositionChanged,
+                            onCenterTap = { showChrome = !showChrome },
+                            onJumpConsumed = viewModel::consumeJumpPosition,
+                            onHighlightSelection = handleHighlightSelection,
+                            onHighlightClick = handleInlineHighlightClick,
+                            onSelectionCopied = viewModel::notifyCopiedToClipboard,
+                            onLog = viewModel::logEngineEvent,
+                        )
                     else -> {
                         Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(24.dp),
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp),
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -364,7 +373,12 @@ fun ReaderScreen(
                                             "No external app available for .${file.format}: ${err.shortMessage()}",
                                             null,
                                         )
-                                        Toast.makeText(context, "No external app available for .${file.format}", Toast.LENGTH_SHORT).show()
+                                        Toast
+                                            .makeText(
+                                                context,
+                                                "No external app available for .${file.format}",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
                                     }
                                 },
                             ) {
@@ -395,10 +409,11 @@ fun ReaderScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
-                    modifier = Modifier
-                        .statusBarsPadding()
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier =
+                        Modifier
+                            .statusBarsPadding()
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -413,11 +428,12 @@ fun ReaderScreen(
                     }
 
                     Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(enabled = hasChapters) { showTocSheet = true }
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = hasChapters) { showTocSheet = true }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
                     ) {
                         Text(
                             text = state.book?.title ?: "Reader",
@@ -426,7 +442,13 @@ fun ReaderScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val subtitle = state.currentLabel.ifBlank { state.file?.format?.uppercase().orEmpty() }
+                        val subtitle =
+                            state.currentLabel.ifBlank {
+                                state.file
+                                    ?.format
+                                    ?.uppercase()
+                                    .orEmpty()
+                            }
                         if (subtitle.isNotBlank()) {
                             Text(
                                 text = subtitle,
@@ -439,10 +461,16 @@ fun ReaderScreen(
                     }
 
                     ReaderTopSquareButton(onClick = handleBookmarkClick) {
+                        val bmTint =
+                            if (isBookmarked) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
                         Icon(
                             imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                             contentDescription = if (isBookmarked) "View bookmarks" else "Bookmark current position",
-                            tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            tint = bmTint,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -476,9 +504,10 @@ fun ReaderScreen(
 
         // Bottom Area: Optional collapsed Audiobook Mini-Player + Bottom Reader Overlay
         Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth(),
+            modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             AnimatedVisibility(
@@ -491,13 +520,14 @@ fun ReaderScreen(
                     onTogglePlayPause = viewModel.narrator::togglePlayPause,
                     onExpand = { showAudiobookOverlay = true },
                     onClose = viewModel.narrator::stopAndClose,
-                    modifier = if (!showChrome) {
-                        Modifier
-                            .navigationBarsPadding()
-                            .padding(bottom = 10.dp)
-                    } else {
-                        Modifier
-                    },
+                    modifier =
+                        if (!showChrome) {
+                            Modifier
+                                .navigationBarsPadding()
+                                .padding(bottom = 10.dp)
+                        } else {
+                            Modifier
+                        },
                 )
             }
 
@@ -515,22 +545,30 @@ fun ReaderScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
-                        modifier = Modifier
-                            .navigationBarsPadding()
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier =
+                            Modifier
+                                .navigationBarsPadding()
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                     ) {
                         // Row 1: Prev Chapter | % | Interactive Progress Scrubber | Chapter Title | Next Chapter
-                        val displayPct = if (isScrubbing) {
-                            (scrubFraction * 100f).roundToInt().coerceIn(0, 100)
-                        } else {
-                            state.currentPercent.roundToInt().coerceIn(0, 100)
-                        }
-                        val displayLabel = if (isScrubbing) {
-                            viewModel.previewLabelForScrubFraction(scrubFraction)
-                        } else {
-                            state.currentLabel.ifBlank { state.file?.format?.uppercase().orEmpty() }
-                        }
+                        val displayPct =
+                            if (isScrubbing) {
+                                (scrubFraction * 100f).roundToInt().coerceIn(0, 100)
+                            } else {
+                                state.currentPercent.roundToInt().coerceIn(0, 100)
+                            }
+                        val displayLabel =
+                            if (isScrubbing) {
+                                viewModel.previewLabelForScrubFraction(scrubFraction)
+                            } else {
+                                state.currentLabel.ifBlank {
+                                    state.file
+                                        ?.format
+                                        ?.uppercase()
+                                        .orEmpty()
+                                }
+                            }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -566,9 +604,10 @@ fun ReaderScreen(
                                         isScrubbing = false
                                         viewModel.jumpToScrubFraction(scrubFraction)
                                     },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(horizontal = 4.dp),
+                                    modifier =
+                                        Modifier
+                                            .weight(1f)
+                                            .padding(horizontal = 4.dp),
                                 )
                             } else {
                                 Spacer(modifier = Modifier.weight(1f))
@@ -593,11 +632,12 @@ fun ReaderScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(enabled = hasChapters) { showTocSheet = true }
-                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(enabled = hasChapters) { showTocSheet = true }
+                                        .padding(horizontal = 12.dp, vertical = 4.dp),
                             )
                         }
 
@@ -714,10 +754,11 @@ fun ReaderScreen(
     if (showAppearanceSheet) {
         ModalBottomSheet(onDismissRequest = { showAppearanceSheet = false }) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Text(
@@ -737,18 +778,21 @@ fun ReaderScreen(
                             onClick = { viewModel.setTheme(t) },
                             shape = RoundedCornerShape(14.dp),
                             color = bgColor,
-                            border = BorderStroke(
-                                width = if (isSelected) 2.5.dp else 1.dp,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                },
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 68.dp)
-                                .semantics { selected = isSelected },
+                            border =
+                                BorderStroke(
+                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                    color =
+                                        if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        },
+                                ),
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 68.dp)
+                                    .semantics { selected = isSelected },
                         ) {
                             Column(
                                 modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
@@ -761,10 +805,11 @@ fun ReaderScreen(
                                 ) {
                                     Text(
                                         text = "Aa",
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            fontFamily = FontFamily.Serif,
-                                            fontWeight = FontWeight.Bold,
-                                        ),
+                                        style =
+                                            MaterialTheme.typography.titleMedium.copy(
+                                                fontFamily = FontFamily.Serif,
+                                                fontWeight = FontWeight.Bold,
+                                            ),
                                         color = fgColor,
                                     )
                                     if (isSelected) {
@@ -884,14 +929,15 @@ fun ReaderScreen(
             onOpenManualHighlight = {
                 val book = state.book ?: return@ReaderNotebookSheet
                 showNotebookSheet = false
-                editorMode = AnnotationEditorMode.CreateHighlight(
-                    bookId = book.id,
-                    fileId = state.file?.id,
-                    format = state.file?.format,
-                    quoteText = null,
-                    positionJson = state.currentPositionJson,
-                    locationLabel = state.currentLabel.takeIf { it.isNotBlank() },
-                )
+                editorMode =
+                    AnnotationEditorMode.CreateHighlight(
+                        bookId = book.id,
+                        fileId = state.file?.id,
+                        format = state.file?.format,
+                        quoteText = null,
+                        positionJson = state.currentPositionJson,
+                        locationLabel = state.currentLabel.takeIf { it.isNotBlank() },
+                    )
             },
             onCreateNote = { title, body -> viewModel.createNote(title, body) },
             onJumpToAnnotation = { ann ->
@@ -944,10 +990,11 @@ private fun ReaderTopSquareButton(
     content: @Composable () -> Unit,
 ) {
     Box(
-        modifier = Modifier
-            .defaultMinSize(minWidth = MythosSpacing.touchTarget, minHeight = MythosSpacing.touchTarget)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(role = Role.Button, onClick = onClick),
+        modifier =
+            Modifier
+                .defaultMinSize(minWidth = MythosSpacing.touchTarget, minHeight = MythosSpacing.touchTarget)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Surface(

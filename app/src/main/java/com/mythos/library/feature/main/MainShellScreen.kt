@@ -125,138 +125,151 @@ private enum class TopTab(
 }
 
 @HiltViewModel
-class MainShellViewModel @Inject constructor(
-    private val api: MythosApiService,
-    private val authStore: SecureAuthStore,
-    annotationRepository: AnnotationRepository,
-    dao: MythosDao,
-    val syncManager: SyncManager,
-    val transferManager: TransferManager,
-    private val logger: AppLogger,
-) : ViewModel() {
+class MainShellViewModel
+    @Inject
+    constructor(
+        private val api: MythosApiService,
+        private val authStore: SecureAuthStore,
+        annotationRepository: AnnotationRepository,
+        dao: MythosDao,
+        val syncManager: SyncManager,
+        val transferManager: TransferManager,
+        private val logger: AppLogger,
+    ) : ViewModel() {
+        private val sharePolicy = SharingStarted.WhileSubscribed(5_000L)
 
-    private val sharePolicy = SharingStarted.WhileSubscribed(5_000L)
+        val allBooks: StateFlow<List<BookEntity>> =
+            dao.observeAllBooks().stateIn(viewModelScope, sharePolicy, emptyList())
+        val continueReading: StateFlow<List<BookEntity>> =
+            dao.observeContinueReading().stateIn(viewModelScope, sharePolicy, emptyList())
+        val collections: StateFlow<List<CollectionEntity>> =
+            dao.observeCollections().stateIn(viewModelScope, sharePolicy, emptyList())
+        val series: StateFlow<List<SeriesEntity>> =
+            dao.observeSeries().stateIn(viewModelScope, sharePolicy, emptyList())
+        val smartShelves: StateFlow<List<SmartShelfEntity>> =
+            dao.observeSmartShelves().stateIn(viewModelScope, sharePolicy, emptyList())
+        val annotations: StateFlow<List<AnnotationEntity>> =
+            dao.observeAllAnnotations().stateIn(viewModelScope, sharePolicy, emptyList())
+        val downloads: StateFlow<List<DownloadEntity>> =
+            dao.observeDownloads().stateIn(viewModelScope, sharePolicy, emptyList())
+        val pendingMutations: StateFlow<Int> =
+            dao.observePendingMutationCount().stateIn(viewModelScope, sharePolicy, 0)
 
-    val allBooks: StateFlow<List<BookEntity>> =
-        dao.observeAllBooks().stateIn(viewModelScope, sharePolicy, emptyList())
-    val continueReading: StateFlow<List<BookEntity>> =
-        dao.observeContinueReading().stateIn(viewModelScope, sharePolicy, emptyList())
-    val collections: StateFlow<List<CollectionEntity>> =
-        dao.observeCollections().stateIn(viewModelScope, sharePolicy, emptyList())
-    val series: StateFlow<List<SeriesEntity>> =
-        dao.observeSeries().stateIn(viewModelScope, sharePolicy, emptyList())
-    val smartShelves: StateFlow<List<SmartShelfEntity>> =
-        dao.observeSmartShelves().stateIn(viewModelScope, sharePolicy, emptyList())
-    val annotations: StateFlow<List<AnnotationEntity>> =
-        dao.observeAllAnnotations().stateIn(viewModelScope, sharePolicy, emptyList())
-    val downloads: StateFlow<List<DownloadEntity>> =
-        dao.observeDownloads().stateIn(viewModelScope, sharePolicy, emptyList())
-    val pendingMutations: StateFlow<Int> =
-        dao.observePendingMutationCount().stateIn(viewModelScope, sharePolicy, 0)
+        private val _pendingUploads = MutableStateFlow<List<StagedUpload>>(emptyList())
+        val pendingUploads: StateFlow<List<StagedUpload>> = _pendingUploads.asStateFlow()
 
-    private val _pendingUploads = MutableStateFlow<List<StagedUpload>>(emptyList())
-    val pendingUploads: StateFlow<List<StagedUpload>> = _pendingUploads.asStateFlow()
+        private val _uploadNotice = MutableStateFlow<String?>(null)
+        val uploadNotice: StateFlow<String?> = _uploadNotice.asStateFlow()
 
-    private val _uploadNotice = MutableStateFlow<String?>(null)
-    val uploadNotice: StateFlow<String?> = _uploadNotice.asStateFlow()
+        private val annotationActions =
+            AnnotationActionController(
+                scope = viewModelScope,
+                repository = annotationRepository,
+                onNotice = { _uploadNotice.value = it },
+            )
+        val isSavingAnnotation: StateFlow<Boolean> = annotationActions.isSaving
 
-    private val annotationActions = AnnotationActionController(
-        scope = viewModelScope,
-        repository = annotationRepository,
-        onNotice = { _uploadNotice.value = it },
-    )
-    val isSavingAnnotation: StateFlow<Boolean> = annotationActions.isSaving
+        fun updateHighlight(
+            item: AnnotationEntity,
+            color: HighlightColor,
+            note: String,
+            onDone: () -> Unit,
+        ) = annotationActions.updateHighlight(item, color, note, onDone)
 
-    fun updateHighlight(item: AnnotationEntity, color: HighlightColor, note: String, onDone: () -> Unit) =
-        annotationActions.updateHighlight(item, color, note, onDone)
+        fun updateNote(
+            item: AnnotationEntity,
+            title: String,
+            body: String,
+            onDone: () -> Unit,
+        ) = annotationActions.updateNote(item, title, body, onDone)
 
-    fun updateNote(item: AnnotationEntity, title: String, body: String, onDone: () -> Unit) =
-        annotationActions.updateNote(item, title, body, onDone)
+        fun updateBookmark(
+            item: AnnotationEntity,
+            label: String,
+            onDone: () -> Unit,
+        ) = annotationActions.updateBookmark(item, label, onDone)
 
-    fun updateBookmark(item: AnnotationEntity, label: String, onDone: () -> Unit) =
-        annotationActions.updateBookmark(item, label, onDone)
+        fun deleteAnnotation(item: AnnotationEntity) = annotationActions.deleteAnnotation(item)
 
-    fun deleteAnnotation(item: AnnotationEntity) =
-        annotationActions.deleteAnnotation(item)
-
-    fun sync(forceFull: Boolean = false) {
-        viewModelScope.launch {
-            syncManager.syncNow(forceFull)
-        }
-    }
-
-    fun stageUrisForUpload(uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        stageIncomingUploads(uris.map { IncomingUploadRequest(uri = it) })
-    }
-
-    fun stageIncomingUploads(requests: List<IncomingUploadRequest>) {
-        if (requests.isEmpty()) return
-        viewModelScope.launch {
-            val staged = mutableListOf<StagedUpload>()
-            val errors = mutableListOf<String>()
-            requests.forEach { request ->
-                transferManager.stageContentUriForUpload(request.uri, request.mimeType)
-                    .onSuccess { staged.add(it) }
-                    .onFailure { errors.add(it.localizedMessage ?: "Unsupported file") }
-            }
-            if (staged.isNotEmpty()) {
-                _pendingUploads.value = _pendingUploads.value + staged
-            }
-            if (errors.isNotEmpty()) {
-                _uploadNotice.value = errors.first()
+        fun sync(forceFull: Boolean = false) {
+            viewModelScope.launch {
+                syncManager.syncNow(forceFull)
             }
         }
-    }
 
-    fun confirmPendingUploads() {
-        val list = _pendingUploads.value
-        _pendingUploads.value = emptyList()
-        logger.i("Transfer", "User confirmed ${list.size} staged upload(s)")
-        list.forEach { transferManager.enqueueUpload(it) }
-        if (list.isNotEmpty()) {
-            _uploadNotice.value = "Queued ${list.size} book(s) for upload."
+        fun stageUrisForUpload(uris: List<Uri>) {
+            if (uris.isEmpty()) return
+            stageIncomingUploads(uris.map { IncomingUploadRequest(uri = it) })
         }
-    }
 
-    fun cancelPendingUploads() {
-        val list = _pendingUploads.value
-        _pendingUploads.value = emptyList()
-        if (list.isNotEmpty()) {
-            logger.i("Transfer", "User cancelled ${list.size} staged upload(s)")
-            viewModelScope.launch(Dispatchers.IO) {
-                list.forEach { File(it.cachePath).delete() }
+        fun stageIncomingUploads(requests: List<IncomingUploadRequest>) {
+            if (requests.isEmpty()) return
+            viewModelScope.launch {
+                val staged = mutableListOf<StagedUpload>()
+                val errors = mutableListOf<String>()
+                requests.forEach { request ->
+                    transferManager
+                        .stageContentUriForUpload(request.uri, request.mimeType)
+                        .onSuccess { staged.add(it) }
+                        .onFailure { errors.add(it.localizedMessage ?: "Unsupported file") }
+                }
+                if (staged.isNotEmpty()) {
+                    _pendingUploads.value = _pendingUploads.value + staged
+                }
+                if (errors.isNotEmpty()) {
+                    _uploadNotice.value = errors.first()
+                }
+            }
+        }
+
+        fun confirmPendingUploads() {
+            val list = _pendingUploads.value
+            _pendingUploads.value = emptyList()
+            logger.i("Transfer", "User confirmed ${list.size} staged upload(s)")
+            list.forEach { transferManager.enqueueUpload(it) }
+            if (list.isNotEmpty()) {
+                _uploadNotice.value = "Queued ${list.size} book(s) for upload."
+            }
+        }
+
+        fun cancelPendingUploads() {
+            val list = _pendingUploads.value
+            _pendingUploads.value = emptyList()
+            if (list.isNotEmpty()) {
+                logger.i("Transfer", "User cancelled ${list.size} staged upload(s)")
+                viewModelScope.launch(Dispatchers.IO) {
+                    list.forEach { File(it.cachePath).delete() }
+                }
+            }
+        }
+
+        fun consumeUploadNotice() {
+            _uploadNotice.value = null
+        }
+
+        fun removeDownload(download: DownloadEntity) {
+            viewModelScope.launch {
+                transferManager.removeLocalDownload(download)
+            }
+        }
+
+        fun toggleDynamicColor(current: Boolean) {
+            viewModelScope.launch {
+                logger.d("UI", "Dynamic color toggled to ${!current}")
+                authStore.setDynamicColorEnabled(!current)
+            }
+        }
+
+        fun signOut() {
+            viewModelScope.launch {
+                logger.i("Auth", "User initiated sign-out")
+                runCatching { api.logout() }.onFailure { err ->
+                    logger.w("Auth", "Remote logout call failed (${err.shortMessage()}); clearing local session anyway")
+                }
+                authStore.clearTokenOnly()
             }
         }
     }
-
-    fun consumeUploadNotice() {
-        _uploadNotice.value = null
-    }
-
-    fun removeDownload(download: DownloadEntity) {
-        viewModelScope.launch {
-            transferManager.removeLocalDownload(download)
-        }
-    }
-
-    fun toggleDynamicColor(current: Boolean) {
-        viewModelScope.launch {
-            logger.d("UI", "Dynamic color toggled to ${!current}")
-            authStore.setDynamicColorEnabled(!current)
-        }
-    }
-
-    fun signOut() {
-        viewModelScope.launch {
-            logger.i("Auth", "User initiated sign-out")
-            runCatching { api.logout() }.onFailure { err ->
-                logger.w("Auth", "Remote logout call failed (${err.shortMessage()}); clearing local session anyway")
-            }
-            authStore.clearTokenOnly()
-        }
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -291,25 +304,28 @@ fun MainShellScreen(
     val uploadNotice by viewModel.uploadNotice.collectAsStateWithLifecycle()
     val isSavingAnnotation by viewModel.isSavingAnnotation.collectAsStateWithLifecycle()
 
-    val downloadedBookIds = remember(downloads) {
-        downloads
-            .filter { it.status == TransferManager.STATUS_COMPLETED }
-            .mapTo(HashSet()) { it.bookId }
-    }
-    val activeTransferCount = remember(downloads) {
-        downloads.count {
-            it.status == TransferManager.STATUS_DOWNLOADING || it.status == TransferManager.STATUS_QUEUED
+    val downloadedBookIds =
+        remember(downloads) {
+            downloads
+                .filter { it.status == TransferManager.STATUS_COMPLETED }
+                .mapTo(HashSet()) { it.bookId }
         }
-    }
+    val activeTransferCount =
+        remember(downloads) {
+            downloads.count {
+                it.status == TransferManager.STATUS_DOWNLOADING || it.status == TransferManager.STATUS_QUEUED
+            }
+        }
     val booksById = remember(allBooks) { allBooks.associateBy { it.id } }
 
-    val pickUploadLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments(),
-    ) { uris ->
-        if (uris.isNotEmpty()) {
-            viewModel.stageUrisForUpload(uris)
+    val pickUploadLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenMultipleDocuments(),
+        ) { uris ->
+            if (uris.isNotEmpty()) {
+                viewModel.stageUrisForUpload(uris)
+            }
         }
-    }
 
     LaunchedEffect(session.serverUrl) {
         viewModel.sync(forceFull = false)
@@ -330,9 +346,10 @@ fun MainShellScreen(
     }
 
     if (pendingUploads.isNotEmpty()) {
-        val summary = pendingUploads.joinToString("\n") {
-            "• ${it.originalFilename} (${SyncMappers.formatBytes(it.sizeBytes)})"
-        }
+        val summary =
+            pendingUploads.joinToString("\n") {
+                "• ${it.originalFilename} (${SyncMappers.formatBytes(it.sizeBytes)})"
+            }
         ConfirmActionDialog(
             title = "Upload to Mythos Library?",
             message = summary,
@@ -345,8 +362,9 @@ fun MainShellScreen(
     if (showSignOutConfirm) {
         ConfirmActionDialog(
             title = "Sign out?",
-            message = "Your server URL and downloaded offline files stay on this device, " +
-                "but you will need your PIN to sync again.",
+            message =
+                "Your server URL and downloaded offline files stay on this device, " +
+                    "but you will need your PIN to sync again.",
             confirmLabel = "Sign Out",
             isDestructive = true,
             onConfirm = {
@@ -376,10 +394,11 @@ fun MainShellScreen(
             topBar = {
                 Column {
                     TopAppBar(
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            titleContentColor = MaterialTheme.colorScheme.onSurface,
-                        ),
+                        colors =
+                            TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
                         title = {
                             if (selectedTab == TopTab.HOME) {
                                 MythosTopBarBrandTitle()
@@ -411,11 +430,12 @@ fun MainShellScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Refresh,
-                                            contentDescription = if (pendingMutations > 0) {
-                                                "Sync library ($pendingMutations pending)"
-                                            } else {
-                                                "Sync library"
-                                            },
+                                            contentDescription =
+                                                if (pendingMutations > 0) {
+                                                    "Sync library ($pendingMutations pending)"
+                                                } else {
+                                                    "Sync library"
+                                                },
                                         )
                                     }
                                 }
@@ -448,26 +468,28 @@ fun MainShellScreen(
                                                 Icon(
                                                     imageVector = Icons.Rounded.Palette,
                                                     contentDescription = null,
-                                                    tint = if (session.dynamicColorEnabled) {
-                                                        MaterialTheme.colorScheme.primary
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                                    },
+                                                    tint =
+                                                        if (session.dynamicColorEnabled) {
+                                                            MaterialTheme.colorScheme.primary
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        },
                                                 )
                                             },
                                             onClick = {
                                                 overflowExpanded = false
                                                 val nextEnabled = !session.dynamicColorEnabled
                                                 viewModel.toggleDynamicColor(session.dynamicColorEnabled)
-                                                Toast.makeText(
-                                                    context,
-                                                    if (nextEnabled) {
-                                                        "Material You dynamic color enabled"
-                                                    } else {
-                                                        "Mythos brand palette enabled"
-                                                    },
-                                                    Toast.LENGTH_SHORT,
-                                                ).show()
+                                                Toast
+                                                    .makeText(
+                                                        context,
+                                                        if (nextEnabled) {
+                                                            "Material You dynamic color enabled"
+                                                        } else {
+                                                            "Mythos brand palette enabled"
+                                                        },
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
                                             },
                                         )
                                     }
@@ -542,13 +564,14 @@ fun MainShellScreen(
                                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                         )
                                     },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    ),
+                                    colors =
+                                        NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        ),
                                 )
                             }
                         }
@@ -557,9 +580,10 @@ fun MainShellScreen(
             },
         ) { padding ->
             Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(padding),
             ) {
                 if (useRail) {
                     NavigationRail(
@@ -583,13 +607,14 @@ fun MainShellScreen(
                                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                     )
                                 },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                ),
+                                colors =
+                                    NavigationRailItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
                             )
                         }
                     }
@@ -603,78 +628,89 @@ fun MainShellScreen(
                     if (isWakingServer) {
                         WakingServerBanner(
                             message = "Waking up your Mythos server… cached books stay available offline.",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = MythosSpacing.md, vertical = MythosSpacing.xs),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = MythosSpacing.md, vertical = MythosSpacing.xs),
                         )
                     }
 
                     Crossfade(
                         targetState = selectedTab,
-                        animationSpec = tween(
-                            durationMillis = if (reducedMotion) 0 else MythosMotion.FAST_MS,
-                        ),
+                        animationSpec =
+                            tween(
+                                durationMillis = if (reducedMotion) 0 else MythosMotion.FAST_MS,
+                            ),
                         label = "MainTabCrossfade",
                         modifier = Modifier.weight(1f).fillMaxSize(),
                     ) { tab ->
                         when (tab) {
-                            TopTab.HOME -> HomeScreen(
-                                serverUrl = session.serverUrl,
-                                allBooks = allBooks,
-                                continueReading = continueReading,
-                                downloadedBookIds = downloadedBookIds,
-                                pendingMutations = pendingMutations,
-                                isSyncing = syncState.isSyncing,
-                                lastSyncError = syncState.lastError,
-                                onRefresh = { viewModel.sync(forceFull = false) },
-                                onBookClick = { activeBookId = it },
-                                onOpenLogs = onOpenLogs,
-                            )
-                            TopTab.LIBRARY -> LibraryScreen(
-                                serverUrl = session.serverUrl,
-                                allBooks = allBooks,
-                                downloadedBookIds = downloadedBookIds,
-                                isSyncing = syncState.isSyncing,
-                                onRefresh = { viewModel.sync(forceFull = false) },
-                                onBookClick = { activeBookId = it },
-                            )
-                            TopTab.BROWSE -> BrowseScreen(
-                                collections = collections,
-                                series = series,
-                                smartShelves = smartShelves,
-                                annotations = annotations,
-                                booksById = booksById,
-                                onOpenBook = { activeBookId = it },
-                                onOpenAnnotationInReader = { ann ->
-                                    val targetDownload = TransferManager.findReadyDownloadForAnnotation(downloads, ann)
-                                    if (targetDownload != null) {
-                                        onOpenReader(ann.bookId, targetDownload.fileId, ann.positionJson)
-                                    } else {
-                                        Toast.makeText(
-                                            context,
-                                            "Download this book first to jump directly to the annotation.",
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                        activeBookId = ann.bookId
-                                    }
-                                },
-                                onEditAnnotation = { ann ->
-                                    notebookEditorMode = ann.toEditMode()
-                                },
-                                onDeleteAnnotation = { ann ->
-                                    notebookPendingDelete = ann
-                                },
-                            )
-                            TopTab.DOWNLOADS -> DownloadsScreen(
-                                serverUrl = session.serverUrl,
-                                downloads = downloads,
-                                booksById = booksById,
-                                onOpenBook = { activeBookId = it },
-                                onRemoveDownload = viewModel::removeDownload,
-                                onPickUploadFile = {
-                                    pickUploadLauncher.launch(arrayOf("*/*"))
-                                },
-                            )
+                            TopTab.HOME ->
+                                HomeScreen(
+                                    serverUrl = session.serverUrl,
+                                    allBooks = allBooks,
+                                    continueReading = continueReading,
+                                    downloadedBookIds = downloadedBookIds,
+                                    pendingMutations = pendingMutations,
+                                    isSyncing = syncState.isSyncing,
+                                    lastSyncError = syncState.lastError,
+                                    onRefresh = { viewModel.sync(forceFull = false) },
+                                    onBookClick = { activeBookId = it },
+                                    onOpenLogs = onOpenLogs,
+                                )
+                            TopTab.LIBRARY ->
+                                LibraryScreen(
+                                    serverUrl = session.serverUrl,
+                                    allBooks = allBooks,
+                                    downloadedBookIds = downloadedBookIds,
+                                    isSyncing = syncState.isSyncing,
+                                    onRefresh = { viewModel.sync(forceFull = false) },
+                                    onBookClick = { activeBookId = it },
+                                )
+                            TopTab.BROWSE ->
+                                BrowseScreen(
+                                    collections = collections,
+                                    series = series,
+                                    smartShelves = smartShelves,
+                                    annotations = annotations,
+                                    booksById = booksById,
+                                    onOpenBook = { activeBookId = it },
+                                    onOpenAnnotationInReader = { ann ->
+                                        val targetDownload =
+                                            TransferManager.findReadyDownloadForAnnotation(
+                                                downloads,
+                                                ann,
+                                            )
+                                        if (targetDownload != null) {
+                                            onOpenReader(ann.bookId, targetDownload.fileId, ann.positionJson)
+                                        } else {
+                                            Toast
+                                                .makeText(
+                                                    context,
+                                                    "Download this book first to jump directly to the annotation.",
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            activeBookId = ann.bookId
+                                        }
+                                    },
+                                    onEditAnnotation = { ann ->
+                                        notebookEditorMode = ann.toEditMode()
+                                    },
+                                    onDeleteAnnotation = { ann ->
+                                        notebookPendingDelete = ann
+                                    },
+                                )
+                            TopTab.DOWNLOADS ->
+                                DownloadsScreen(
+                                    serverUrl = session.serverUrl,
+                                    downloads = downloads,
+                                    booksById = booksById,
+                                    onOpenBook = { activeBookId = it },
+                                    onRemoveDownload = viewModel::removeDownload,
+                                    onPickUploadFile = {
+                                        pickUploadLauncher.launch(arrayOf("*/*"))
+                                    },
+                                )
                         }
                     }
                 }

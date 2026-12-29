@@ -123,104 +123,135 @@ private val STATUS_OPTIONS = listOf("not_started", "reading", "paused", "finishe
 private const val SYNOPSIS_COLLAPSE_THRESHOLD = 280
 
 @HiltViewModel
-class BookDetailViewModel @Inject constructor(
-    private val dao: MythosDao,
-    private val annotationRepository: AnnotationRepository,
-    private val syncManager: SyncManager,
-    val transferManager: TransferManager,
-    private val logger: AppLogger,
-) : ViewModel() {
+class BookDetailViewModel
+    @Inject
+    constructor(
+        private val dao: MythosDao,
+        private val annotationRepository: AnnotationRepository,
+        private val syncManager: SyncManager,
+        val transferManager: TransferManager,
+        private val logger: AppLogger,
+    ) : ViewModel() {
+        private val _notice = MutableStateFlow<String?>(null)
+        val notice: StateFlow<String?> = _notice.asStateFlow()
 
-    private val _notice = MutableStateFlow<String?>(null)
-    val notice: StateFlow<String?> = _notice.asStateFlow()
+        private val annotationActions =
+            AnnotationActionController(
+                scope = viewModelScope,
+                repository = annotationRepository,
+                onNotice = { _notice.value = it },
+            )
+        val isSavingAnnotation: StateFlow<Boolean> = annotationActions.isSaving
 
-    private val annotationActions = AnnotationActionController(
-        scope = viewModelScope,
-        repository = annotationRepository,
-        onNotice = { _notice.value = it },
-    )
-    val isSavingAnnotation: StateFlow<Boolean> = annotationActions.isSaving
+        fun observeBook(bookId: Long): Flow<BookEntity?> = dao.observeBook(bookId)
 
-    fun observeBook(bookId: Long): Flow<BookEntity?> = dao.observeBook(bookId)
-    fun observeFiles(bookId: Long): Flow<List<BookFileEntity>> = dao.observeFilesForBook(bookId)
-    fun observeAnnotations(bookId: Long): Flow<List<AnnotationEntity>> = dao.observeAnnotationsForBook(bookId)
-    fun observeDownloadsForBook(bookId: Long): Flow<List<DownloadEntity>> = dao.observeDownloadsForBook(bookId)
+        fun observeFiles(bookId: Long): Flow<List<BookFileEntity>> = dao.observeFilesForBook(bookId)
 
-    fun refreshAnnotations(bookId: Long) {
-        viewModelScope.launch {
-            annotationRepository.refreshBookAnnotations(bookId)
+        fun observeAnnotations(bookId: Long): Flow<List<AnnotationEntity>> = dao.observeAnnotationsForBook(bookId)
+
+        fun observeDownloadsForBook(bookId: Long): Flow<List<DownloadEntity>> = dao.observeDownloadsForBook(bookId)
+
+        fun refreshAnnotations(bookId: Long) {
+            viewModelScope.launch {
+                annotationRepository.refreshBookAnnotations(bookId)
+            }
         }
-    }
 
-    fun consumeNotice() {
-        _notice.value = null
-    }
-
-    fun toggleFavorite(book: BookEntity) {
-        viewModelScope.launch {
-            val next = !book.isFavorite
-            logger.d("Book", "Toggled favorite bookId=${book.id} -> $next")
-            dao.updateBookFavorite(book.id, next)
-            syncManager.enqueueMutation(SyncManager.MUTATION_FAVORITE, book.id)
+        fun consumeNotice() {
+            _notice.value = null
         }
-    }
 
-    fun setStatus(bookId: Long, status: String) {
-        viewModelScope.launch {
-            logger.d("Book", "Updated status bookId=$bookId -> $status")
-            dao.updateBookStatus(bookId, status)
-            syncManager.enqueueStatusChange(bookId, status)
+        fun toggleFavorite(book: BookEntity) {
+            viewModelScope.launch {
+                val next = !book.isFavorite
+                logger.d("Book", "Toggled favorite bookId=${book.id} -> $next")
+                dao.updateBookFavorite(book.id, next)
+                syncManager.enqueueMutation(SyncManager.MUTATION_FAVORITE, book.id)
+            }
         }
-    }
 
-    fun setRating(bookId: Long, rating: Int?) {
-        viewModelScope.launch {
-            logger.d("Book", "Updated rating bookId=$bookId -> ${rating ?: "none"}")
-            dao.updateBookRating(bookId, rating)
-            syncManager.enqueueRatingChange(bookId, rating)
+        fun setStatus(
+            bookId: Long,
+            status: String,
+        ) {
+            viewModelScope.launch {
+                logger.d("Book", "Updated status bookId=$bookId -> $status")
+                dao.updateBookStatus(bookId, status)
+                syncManager.enqueueStatusChange(bookId, status)
+            }
         }
-    }
 
-    fun logExternalOpenFailure(format: String, err: Throwable) {
-        logger.w("Book", "Failed to open .$format externally: ${err.shortMessage()}")
-    }
-
-    fun downloadFile(book: BookEntity, file: BookFileEntity) {
-        viewModelScope.launch {
-            transferManager.enqueueDownload(book.id, file, book.title)
+        fun setRating(
+            bookId: Long,
+            rating: Int?,
+        ) {
+            viewModelScope.launch {
+                logger.d("Book", "Updated rating bookId=$bookId -> ${rating ?: "none"}")
+                dao.updateBookRating(bookId, rating)
+                syncManager.enqueueRatingChange(bookId, rating)
+            }
         }
-    }
 
-    fun removeLocalFile(download: DownloadEntity) {
-        viewModelScope.launch {
-            transferManager.removeLocalDownload(download)
+        fun logExternalOpenFailure(
+            format: String,
+            err: Throwable,
+        ) {
+            logger.w("Book", "Failed to open .$format externally: ${err.shortMessage()}")
         }
+
+        fun downloadFile(
+            book: BookEntity,
+            file: BookFileEntity,
+        ) {
+            viewModelScope.launch {
+                transferManager.enqueueDownload(book.id, file, book.title)
+            }
+        }
+
+        fun removeLocalFile(download: DownloadEntity) {
+            viewModelScope.launch {
+                transferManager.removeLocalDownload(download)
+            }
+        }
+
+        fun createManualHighlight(
+            bookId: Long,
+            selectedText: String,
+            color: HighlightColor,
+            note: String?,
+            locationLabel: String?,
+            onDone: () -> Unit,
+        ) = annotationActions.createManualHighlight(bookId, selectedText, color, note, locationLabel, onDone)
+
+        fun updateHighlight(
+            item: AnnotationEntity,
+            color: HighlightColor,
+            note: String,
+            onDone: () -> Unit,
+        ) = annotationActions.updateHighlight(item, color, note, onDone)
+
+        fun createNote(
+            bookId: Long,
+            title: String?,
+            body: String,
+            onDone: () -> Unit,
+        ) = annotationActions.createNote(bookId, title, body, onDone)
+
+        fun updateNote(
+            item: AnnotationEntity,
+            title: String,
+            body: String,
+            onDone: () -> Unit,
+        ) = annotationActions.updateNote(item, title, body, onDone)
+
+        fun updateBookmark(
+            item: AnnotationEntity,
+            label: String,
+            onDone: () -> Unit,
+        ) = annotationActions.updateBookmark(item, label, onDone)
+
+        fun deleteAnnotation(item: AnnotationEntity) = annotationActions.deleteAnnotation(item)
     }
-
-    fun createManualHighlight(
-        bookId: Long,
-        selectedText: String,
-        color: HighlightColor,
-        note: String?,
-        locationLabel: String?,
-        onDone: () -> Unit,
-    ) = annotationActions.createManualHighlight(bookId, selectedText, color, note, locationLabel, onDone)
-
-    fun updateHighlight(item: AnnotationEntity, color: HighlightColor, note: String, onDone: () -> Unit) =
-        annotationActions.updateHighlight(item, color, note, onDone)
-
-    fun createNote(bookId: Long, title: String?, body: String, onDone: () -> Unit) =
-        annotationActions.createNote(bookId, title, body, onDone)
-
-    fun updateNote(item: AnnotationEntity, title: String, body: String, onDone: () -> Unit) =
-        annotationActions.updateNote(item, title, body, onDone)
-
-    fun updateBookmark(item: AnnotationEntity, label: String, onDone: () -> Unit) =
-        annotationActions.updateBookmark(item, label, onDone)
-
-    fun deleteAnnotation(item: AnnotationEntity) =
-        annotationActions.deleteAnnotation(item)
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -250,12 +281,13 @@ fun BookDetailScreen(
     var pendingDeleteDownload by remember { mutableStateOf<DownloadEntity?>(null) }
     var synopsisExpanded by remember(bookId) { mutableStateOf(false) }
 
-    val primaryReadyFile = remember(files, downloadsByFile) {
-        files.firstOrNull { file ->
-            val dl = downloadsByFile[file.id]
-            dl?.status == TransferManager.STATUS_COMPLETED && File(dl.localPath).exists()
+    val primaryReadyFile =
+        remember(files, downloadsByFile) {
+            files.firstOrNull { file ->
+                val dl = downloadsByFile[file.id]
+                dl?.status == TransferManager.STATUS_COMPLETED && File(dl.localPath).exists()
+            }
         }
-    }
 
     LaunchedEffect(bookId) {
         viewModel.refreshAnnotations(bookId)
@@ -272,8 +304,9 @@ fun BookDetailScreen(
     if (toRemoveDownload != null) {
         ConfirmActionDialog(
             title = "Remove offline copy?",
-            message = "This deletes the downloaded .${toRemoveDownload.format.uppercase()} file " +
-                "from this device. Your cloud copy and reading progress remain safe.",
+            message =
+                "This deletes the downloaded .${toRemoveDownload.format.uppercase()} file " +
+                    "from this device. Your cloud copy and reading progress remain safe.",
             confirmLabel = "Remove",
             isDestructive = true,
             onConfirm = {
@@ -289,10 +322,11 @@ fun BookDetailScreen(
         topBar = {
             Column {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
+                    colors =
+                        TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
                     title = {
                         Text(
                             text = book?.title ?: "Book Details",
@@ -309,21 +343,24 @@ fun BookDetailScreen(
                     actions = {
                         book?.let { b ->
                             IconButton(onClick = { viewModel.toggleFavorite(b) }) {
-                                val favIcon = if (b.isFavorite) {
-                                    Icons.Rounded.Favorite
-                                } else {
-                                    Icons.Rounded.FavoriteBorder
-                                }
-                                val favDesc = if (b.isFavorite) {
-                                    "Remove from favorites"
-                                } else {
-                                    "Add to favorites"
-                                }
-                                val favTint = if (b.isFavorite) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
+                                val favIcon =
+                                    if (b.isFavorite) {
+                                        Icons.Rounded.Favorite
+                                    } else {
+                                        Icons.Rounded.FavoriteBorder
+                                    }
+                                val favDesc =
+                                    if (b.isFavorite) {
+                                        "Remove from favorites"
+                                    } else {
+                                        "Add to favorites"
+                                    }
+                                val favTint =
+                                    if (b.isFavorite) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
                                 Icon(
                                     imageVector = favIcon,
                                     contentDescription = favDesc,
@@ -340,10 +377,11 @@ fun BookDetailScreen(
         val currentBook = book
         if (currentBook == null) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(MythosSpacing.lg),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .padding(MythosSpacing.lg),
                 contentAlignment = Alignment.Center,
             ) {
                 EmptyStateCard(
@@ -357,30 +395,35 @@ fun BookDetailScreen(
         }
 
         val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-        val heroBackdrop = Brush.verticalGradient(
-            colors = listOf(
-                MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.14f else 0.08f),
-                MaterialTheme.colorScheme.tertiary.copy(alpha = if (isDark) 0.07f else 0.04f),
-                Color.Transparent,
-            ),
-        )
+        val heroBackdrop =
+            Brush.verticalGradient(
+                colors =
+                    listOf(
+                        MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.14f else 0.08f),
+                        MaterialTheme.colorScheme.tertiary.copy(alpha = if (isDark) 0.07f else 0.04f),
+                        Color.Transparent,
+                    ),
+            )
 
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding),
             contentAlignment = Alignment.TopCenter,
         ) {
             LazyColumn(
-                modifier = Modifier
-                    .widthIn(max = 840.dp)
-                    .fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = MythosSpacing.md,
-                    end = MythosSpacing.md,
-                    top = MythosSpacing.md,
-                    bottom = MythosSpacing.xl,
-                ),
+                modifier =
+                    Modifier
+                        .widthIn(max = 840.dp)
+                        .fillMaxSize(),
+                contentPadding =
+                    PaddingValues(
+                        start = MythosSpacing.md,
+                        end = MythosSpacing.md,
+                        top = MythosSpacing.md,
+                        bottom = MythosSpacing.xl,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(MythosSpacing.lg),
             ) {
                 // Editorial Hero Card with ambient gradient + prominent primary CTA
@@ -390,10 +433,11 @@ fun BookDetailScreen(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(heroBackdrop)
-                                .padding(MythosSpacing.md),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(heroBackdrop)
+                                    .padding(MythosSpacing.md),
                             verticalArrangement = Arrangement.spacedBy(MythosSpacing.md),
                         ) {
                             Row(
@@ -405,10 +449,11 @@ fun BookDetailScreen(
                                     serverUrl = serverUrl,
                                     book = currentBook,
                                     cornerRadius = MythosRadius.sm,
-                                    modifier = Modifier
-                                        .width(124.dp)
-                                        .aspectRatio(2f / 3f)
-                                        .shadow(8.dp, RoundedCornerShape(MythosRadius.sm)),
+                                    modifier =
+                                        Modifier
+                                            .width(124.dp)
+                                            .aspectRatio(2f / 3f)
+                                            .shadow(8.dp, RoundedCornerShape(MythosRadius.sm)),
                                 )
                                 Column(
                                     modifier = Modifier.weight(1f),
@@ -422,9 +467,10 @@ fun BookDetailScreen(
                                     if (!currentBook.subtitle.isNullOrBlank()) {
                                         Text(
                                             text = currentBook.subtitle,
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontStyle = FontStyle.Italic,
-                                            ),
+                                            style =
+                                                MaterialTheme.typography.bodyMedium.copy(
+                                                    fontStyle = FontStyle.Italic,
+                                                ),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
@@ -459,10 +505,11 @@ fun BookDetailScreen(
                                             progress = { (pct / 100.0).toFloat().coerceIn(0f, 1f) },
                                             strokeCap = StrokeCap.Round,
                                             trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(5.dp)
-                                                .clip(RoundedCornerShape(3.dp)),
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .height(5.dp)
+                                                    .clip(RoundedCornerShape(3.dp)),
                                         )
                                     }
                                 }
@@ -476,9 +523,10 @@ fun BookDetailScreen(
                                 Button(
                                     onClick = { onOpenReader(currentBook.id, readyFile.id, null) },
                                     shape = RoundedCornerShape(MythosRadius.md),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(52.dp),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(52.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.AutoStories,
@@ -487,26 +535,29 @@ fun BookDetailScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = if (pctInt in 1..99) {
-                                            "Continue Reading · $pctInt%"
-                                        } else {
-                                            "Read Now"
-                                        },
+                                        text =
+                                            if (pctInt in 1..99) {
+                                                "Continue Reading · $pctInt%"
+                                            } else {
+                                                "Read Now"
+                                            },
                                         style = MaterialTheme.typography.labelLarge.tabularFigures(),
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                 }
                             } else if (firstDownloadable != null) {
                                 val dl = downloadsByFile[firstDownloadable.id]
-                                val isDownloading = dl?.status == TransferManager.STATUS_DOWNLOADING ||
-                                    dl?.status == TransferManager.STATUS_QUEUED
+                                val isDownloading =
+                                    dl?.status == TransferManager.STATUS_DOWNLOADING ||
+                                        dl?.status == TransferManager.STATUS_QUEUED
                                 FilledTonalButton(
                                     onClick = { viewModel.downloadFile(currentBook, firstDownloadable) },
                                     enabled = !isDownloading,
                                     shape = RoundedCornerShape(MythosRadius.md),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(52.dp),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(52.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Download,
@@ -515,11 +566,12 @@ fun BookDetailScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = if (isDownloading) {
-                                            "Downloading ${firstDownloadable.format.uppercase()}…"
-                                        } else {
-                                            "Download ${firstDownloadable.format.uppercase()} to Read Offline"
-                                        },
+                                        text =
+                                            if (isDownloading) {
+                                                "Downloading ${firstDownloadable.format.uppercase()}…"
+                                            } else {
+                                                "Download ${firstDownloadable.format.uppercase()} to Read Offline"
+                                            },
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                 }
@@ -534,9 +586,10 @@ fun BookDetailScreen(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = MythosSpacing.md, vertical = MythosSpacing.xs),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = MythosSpacing.md, vertical = MythosSpacing.xs),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
@@ -565,16 +618,18 @@ fun BookDetailScreen(
                                     ) {
                                         Icon(
                                             imageVector = if (active) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                                            contentDescription = if (isCurrentSelection) {
-                                                "Clear $star star rating"
-                                            } else {
-                                                "Rate $star stars"
-                                            },
-                                            tint = if (active) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.outline
-                                            },
+                                            contentDescription =
+                                                if (isCurrentSelection) {
+                                                    "Clear $star star rating"
+                                                } else {
+                                                    "Rate $star stars"
+                                                },
+                                            tint =
+                                                if (active) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.outline
+                                                },
                                             modifier = Modifier.size(MythosIconSize.lg),
                                         )
                                     }
@@ -618,11 +673,13 @@ fun BookDetailScreen(
 
                 items(files, key = { it.id }) { file ->
                     val dl = downloadsByFile[file.id]
-                    val localFile = remember(dl?.status, dl?.localPath) {
-                        dl?.takeIf { it.status == TransferManager.STATUS_COMPLETED }
-                            ?.let { File(it.localPath) }
-                            ?.takeIf { it.exists() }
-                    }
+                    val localFile =
+                        remember(dl?.status, dl?.localPath) {
+                            dl
+                                ?.takeIf { it.status == TransferManager.STATUS_COMPLETED }
+                                ?.let { File(it.localPath) }
+                                ?.takeIf { it.exists() }
+                        }
                     val isReadyOffline = localFile != null
 
                     MythosSurfaceCard(
@@ -648,10 +705,11 @@ fun BookDetailScreen(
                                         Surface(
                                             shape = RoundedCornerShape(MythosRadius.xs),
                                             color = MaterialTheme.colorScheme.primaryContainer,
-                                            border = BorderStroke(
-                                                1.dp,
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-                                            ),
+                                            border =
+                                                BorderStroke(
+                                                    1.dp,
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                                                ),
                                         ) {
                                             Text(
                                                 text = file.format.uppercase(),
@@ -694,23 +752,26 @@ fun BookDetailScreen(
                                 }
                             }
 
-                            val isTransferActive = dl?.status == TransferManager.STATUS_DOWNLOADING ||
-                                dl?.status == TransferManager.STATUS_QUEUED
+                            val isTransferActive =
+                                dl?.status == TransferManager.STATUS_DOWNLOADING ||
+                                    dl?.status == TransferManager.STATUS_QUEUED
                             if (isTransferActive && dl != null) {
-                                val progress = TransferManager.downloadProgressFraction(
-                                    downloadedBytes = dl.downloadedBytes,
-                                    totalBytes = dl.totalBytes,
-                                )
+                                val progress =
+                                    TransferManager.downloadProgressFraction(
+                                        downloadedBytes = dl.downloadedBytes,
+                                        totalBytes = dl.totalBytes,
+                                    )
                                 val downloadedLabel = SyncMappers.formatBytes(dl.downloadedBytes)
                                 val totalLabel = SyncMappers.formatBytes(dl.totalBytes)
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     LinearProgressIndicator(
                                         progress = { progress },
                                         strokeCap = StrokeCap.Round,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(5.dp)
-                                            .clip(RoundedCornerShape(3.dp)),
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .height(5.dp)
+                                                .clip(RoundedCornerShape(3.dp)),
                                     )
                                     Text(
                                         text = "Downloading… $downloadedLabel / $totalLabel",
@@ -742,9 +803,10 @@ fun BookDetailScreen(
                                     Button(
                                         onClick = { onOpenReader(currentBook.id, file.id, null) },
                                         shape = RoundedCornerShape(MythosRadius.sm),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(44.dp),
+                                        modifier =
+                                            Modifier
+                                                .weight(1f)
+                                                .height(44.dp),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.AutoStories,
@@ -757,18 +819,20 @@ fun BookDetailScreen(
                                     OutlinedButton(
                                         onClick = {
                                             runCatching {
-                                                val intent = viewModel.transferManager.buildExternalOpenIntent(
-                                                    localFile,
-                                                    file.mimeType,
-                                                )
+                                                val intent =
+                                                    viewModel.transferManager.buildExternalOpenIntent(
+                                                        localFile,
+                                                        file.mimeType,
+                                                    )
                                                 context.startActivity(intent)
                                             }.onFailure { err ->
                                                 viewModel.logExternalOpenFailure(file.format, err)
-                                                Toast.makeText(
-                                                    context,
-                                                    "No external app found for .${file.format}",
-                                                    Toast.LENGTH_SHORT,
-                                                ).show()
+                                                Toast
+                                                    .makeText(
+                                                        context,
+                                                        "No external app found for .${file.format}",
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
                                             }
                                         },
                                         shape = RoundedCornerShape(MythosRadius.sm),
@@ -786,9 +850,10 @@ fun BookDetailScreen(
                                     FilledTonalButton(
                                         onClick = { viewModel.downloadFile(currentBook, file) },
                                         shape = RoundedCornerShape(MythosRadius.sm),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(44.dp),
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .height(44.dp),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Download,
@@ -814,17 +879,19 @@ fun BookDetailScreen(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             ) {
                                 Column(
-                                    modifier = Modifier
-                                        .widthIn(max = MythosLayout.readableProseMaxWidth)
-                                        .padding(MythosSpacing.md)
-                                        .animateContentSize(),
+                                    modifier =
+                                        Modifier
+                                            .widthIn(max = MythosLayout.readableProseMaxWidth)
+                                            .padding(MythosSpacing.md)
+                                            .animateContentSize(),
                                     verticalArrangement = Arrangement.spacedBy(MythosSpacing.xs),
                                 ) {
                                     Text(
                                         text = currentBook.description,
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            lineHeight = 23.sp,
-                                        ),
+                                        style =
+                                            MaterialTheme.typography.bodyMedium.copy(
+                                                lineHeight = 23.sp,
+                                            ),
                                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
                                         maxLines = if (synopsisExpanded || !isLongSynopsis) Int.MAX_VALUE else 5,
                                         overflow = TextOverflow.Ellipsis,
@@ -850,16 +917,18 @@ fun BookDetailScreen(
                     BookDetailNotebookSection(
                         annotations = annotations,
                         onExportMarkdown = {
-                            val markdown = AnnotationHelpers.exportBookMarkdown(
-                                bookTitle = currentBook.title,
-                                authorsDisplay = currentBook.authorsDisplay,
-                                annotations = annotations,
-                            )
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "${currentBook.title} — Mythos Notebook")
-                                putExtra(Intent.EXTRA_TEXT, markdown)
-                            }
+                            val markdown =
+                                AnnotationHelpers.exportBookMarkdown(
+                                    bookTitle = currentBook.title,
+                                    authorsDisplay = currentBook.authorsDisplay,
+                                    annotations = annotations,
+                                )
+                            val shareIntent =
+                                Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "${currentBook.title} — Mythos Notebook")
+                                    putExtra(Intent.EXTRA_TEXT, markdown)
+                                }
                             runCatching {
                                 context.startActivity(Intent.createChooser(shareIntent, "Export Notebook Markdown"))
                             }.onFailure {
@@ -867,35 +936,38 @@ fun BookDetailScreen(
                             }
                         },
                         onAddManualHighlight = {
-                            editorMode = AnnotationEditorMode.CreateHighlight(
-                                bookId = currentBook.id,
-                                fileId = null,
-                                format = null,
-                                quoteText = null,
-                                positionJson = null,
-                                locationLabel = null,
-                                allowLocationEdit = true,
-                            )
+                            editorMode =
+                                AnnotationEditorMode.CreateHighlight(
+                                    bookId = currentBook.id,
+                                    fileId = null,
+                                    format = null,
+                                    quoteText = null,
+                                    positionJson = null,
+                                    locationLabel = null,
+                                    allowLocationEdit = true,
+                                )
                         },
                         onAddNote = {
-                            editorMode = AnnotationEditorMode.CreateNote(
-                                bookId = currentBook.id,
-                                fileId = null,
-                                format = null,
-                                positionJson = null,
-                                locationLabel = null,
-                            )
+                            editorMode =
+                                AnnotationEditorMode.CreateNote(
+                                    bookId = currentBook.id,
+                                    fileId = null,
+                                    format = null,
+                                    positionJson = null,
+                                    locationLabel = null,
+                                )
                         },
                         onJumpToAnnotation = { ann ->
                             val targetDownload = TransferManager.findReadyDownloadForAnnotation(bookDownloads, ann)
                             if (targetDownload != null) {
                                 onOpenReader(currentBook.id, targetDownload.fileId, ann.positionJson)
                             } else {
-                                Toast.makeText(
-                                    context,
-                                    "Download a book file first to jump to this annotation in the reader.",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
+                                Toast
+                                    .makeText(
+                                        context,
+                                        "Download a book file first to jump to this annotation in the reader.",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
                             }
                         },
                         onEditAnnotation = { ann ->

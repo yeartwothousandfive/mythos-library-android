@@ -73,18 +73,19 @@ fun DownloadsScreen(
 ) {
     var pendingDelete by remember { mutableStateOf<DownloadEntity?>(null) }
 
-    val (activeOrSaved, completedCount, totalOfflineBytes) = remember(downloads) {
-        val visible = downloads.filter { it.status != TransferManager.STATUS_REMOVED }
-        var count = 0
-        var bytes = 0L
-        for (dl in visible) {
-            if (dl.status == TransferManager.STATUS_COMPLETED) {
-                count++
-                bytes += dl.totalBytes
+    val (activeOrSaved, completedCount, totalOfflineBytes) =
+        remember(downloads) {
+            val visible = downloads.filter { it.status != TransferManager.STATUS_REMOVED }
+            var count = 0
+            var bytes = 0L
+            for (dl in visible) {
+                if (dl.status == TransferManager.STATUS_COMPLETED) {
+                    count++
+                    bytes += dl.totalBytes
+                }
             }
+            Triple(visible, count, bytes)
         }
-        Triple(visible, count, bytes)
-    }
 
     val toRemove = pendingDelete
     if (toRemove != null) {
@@ -115,21 +116,24 @@ fun DownloadsScreen(
         },
     ) { innerPadding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
             contentAlignment = Alignment.TopCenter,
         ) {
             LazyColumn(
-                modifier = Modifier
-                    .widthIn(max = MythosLayout.contentMaxWidth)
-                    .fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = MythosSpacing.md,
-                    end = MythosSpacing.md,
-                    top = MythosSpacing.md,
-                    bottom = 96.dp,
-                ),
+                modifier =
+                    Modifier
+                        .widthIn(max = MythosLayout.contentMaxWidth)
+                        .fillMaxSize(),
+                contentPadding =
+                    PaddingValues(
+                        start = MythosSpacing.md,
+                        end = MythosSpacing.md,
+                        top = MythosSpacing.md,
+                        bottom = 96.dp,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(MythosSpacing.sm),
             ) {
                 item(key = "storage_summary") {
@@ -138,17 +142,19 @@ fun DownloadsScreen(
                         containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(MythosSpacing.md),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(MythosSpacing.md),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(MythosSpacing.md),
                         ) {
                             Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                modifier =
+                                    Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primaryContainer),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
@@ -188,8 +194,9 @@ fun DownloadsScreen(
                     item(key = "empty") {
                         EmptyStateCard(
                             title = "No Offline Books Yet",
-                            message = "Open any book to save it for offline reading, or upload " +
-                                "EPUB, PDF, CBZ, CBR, MOBI, or TXT files directly to your cloud library.",
+                            message =
+                                "Open any book to save it for offline reading, or upload " +
+                                    "EPUB, PDF, CBZ, CBR, MOBI, or TXT files directly to your cloud library.",
                             icon = Icons.Rounded.CloudDownload,
                             actionLabel = "Upload Book",
                             onAction = onPickUploadFile,
@@ -238,9 +245,10 @@ private fun DownloadRowCard(
                         serverUrl = serverUrl,
                         book = book,
                         cornerRadius = 8.dp,
-                        modifier = Modifier
-                            .width(46.dp)
-                            .aspectRatio(2f / 3f),
+                        modifier =
+                            Modifier
+                                .width(46.dp)
+                                .aspectRatio(2f / 3f),
                     )
                 }
 
@@ -263,10 +271,11 @@ private fun DownloadRowCard(
                         Surface(
                             shape = RoundedCornerShape(MythosRadius.xs),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-                            ),
+                            border =
+                                BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                ),
                         ) {
                             Text(
                                 text = download.format.uppercase(),
@@ -301,10 +310,11 @@ private fun DownloadRowCard(
                 LinearProgressIndicator(
                     progress = { pct },
                     strokeCap = StrokeCap.Round,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp)),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(3.dp)),
                 )
             } else if (download.status == TransferManager.STATUS_FAILED && !download.errorMessage.isNullOrBlank()) {
                 Row(
@@ -331,34 +341,39 @@ private fun DownloadRowCard(
 @Composable
 private fun DownloadStatusPill(status: String) {
     when (status) {
-        TransferManager.STATUS_COMPLETED -> MythosStatusPill(
-            label = "Ready",
-            icon = Icons.Rounded.CheckCircle,
-            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-        )
-        TransferManager.STATUS_DOWNLOADING -> MythosStatusPill(
-            label = "Downloading",
-            icon = Icons.Rounded.CloudDownload,
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        )
-        TransferManager.STATUS_QUEUED -> MythosStatusPill(
-            label = "Queued",
-            icon = Icons.Rounded.Schedule,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        TransferManager.STATUS_FAILED -> MythosStatusPill(
-            label = "Failed",
-            icon = Icons.Rounded.ErrorOutline,
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-        )
-        else -> MythosStatusPill(
-            label = status.replaceFirstChar { it.uppercase() },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        TransferManager.STATUS_COMPLETED ->
+            MythosStatusPill(
+                label = "Ready",
+                icon = Icons.Rounded.CheckCircle,
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+        TransferManager.STATUS_DOWNLOADING ->
+            MythosStatusPill(
+                label = "Downloading",
+                icon = Icons.Rounded.CloudDownload,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+        TransferManager.STATUS_QUEUED ->
+            MythosStatusPill(
+                label = "Queued",
+                icon = Icons.Rounded.Schedule,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        TransferManager.STATUS_FAILED ->
+            MythosStatusPill(
+                label = "Failed",
+                icon = Icons.Rounded.ErrorOutline,
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            )
+        else ->
+            MythosStatusPill(
+                label = status.replaceFirstChar { it.uppercase() },
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
     }
 }

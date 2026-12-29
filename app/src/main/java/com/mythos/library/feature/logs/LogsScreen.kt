@@ -92,38 +92,46 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
-class LogsViewModel @Inject constructor(
-    private val appLogger: AppLogger,
-) : ViewModel() {
+class LogsViewModel
+    @Inject
+    constructor(
+        private val appLogger: AppLogger,
+    ) : ViewModel() {
+        val entries: StateFlow<List<LogEntry>> = appLogger.entries
 
-    val entries: StateFlow<List<LogEntry>> = appLogger.entries
+        fun diagnosticHeader(
+            serverUrl: String,
+            levelFilter: LogLevel?,
+            shownEntries: Int,
+            totalEntries: Int,
+        ): String =
+            appLogger.buildDiagnosticHeader(
+                serverUrl = serverUrl,
+                levelFilter = levelFilter,
+                shownEntries = shownEntries,
+                totalEntries = totalEntries,
+            )
 
-    fun diagnosticHeader(
-        serverUrl: String,
-        levelFilter: LogLevel?,
-        shownEntries: Int,
-        totalEntries: Int,
-    ): String = appLogger.buildDiagnosticHeader(
-        serverUrl = serverUrl,
-        levelFilter = levelFilter,
-        shownEntries = shownEntries,
-        totalEntries = totalEntries,
-    )
+        fun formatReport(
+            levelFilter: LogLevel?,
+            serverUrl: String,
+        ): String = appLogger.formatReport(levelFilter = levelFilter, serverUrl = serverUrl)
 
-    fun formatReport(levelFilter: LogLevel?, serverUrl: String): String =
-        appLogger.formatReport(levelFilter = levelFilter, serverUrl = serverUrl)
+        fun suggestedExportFilename(): String = appLogger.suggestedExportFilename()
 
-    fun suggestedExportFilename(): String = appLogger.suggestedExportFilename()
+        fun prepareShareIntent(
+            levelFilter: LogLevel?,
+            serverUrl: String,
+        ): Result<Intent> =
+            runCatching {
+                val file = appLogger.writeExportFile(levelFilter = levelFilter, serverUrl = serverUrl)
+                appLogger.buildShareIntent(file)
+            }
 
-    fun prepareShareIntent(levelFilter: LogLevel?, serverUrl: String): Result<Intent> = runCatching {
-        val file = appLogger.writeExportFile(levelFilter = levelFilter, serverUrl = serverUrl)
-        appLogger.buildShareIntent(file)
+        fun clearLogs() {
+            appLogger.clear()
+        }
     }
-
-    fun clearLogs() {
-        appLogger.clear()
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -143,24 +151,27 @@ fun LogsScreen(
     var justCopied by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
 
-    val selectedLevel = selectedLevelName?.let { name ->
-        LogLevel.entries.firstOrNull { it.name == name }
-    }
-    val filteredEntries = remember(allEntries, selectedLevel) {
-        if (selectedLevel == null) {
-            allEntries
-        } else {
-            allEntries.filter { it.level == selectedLevel }
+    val selectedLevel =
+        selectedLevelName?.let { name ->
+            LogLevel.entries.firstOrNull { it.name == name }
         }
-    }
-    val diagnosticHeader = remember(serverUrl, selectedLevel, filteredEntries.size, allEntries.size) {
-        viewModel.diagnosticHeader(
-            serverUrl = serverUrl,
-            levelFilter = selectedLevel,
-            shownEntries = filteredEntries.size,
-            totalEntries = allEntries.size,
-        )
-    }
+    val filteredEntries =
+        remember(allEntries, selectedLevel) {
+            if (selectedLevel == null) {
+                allEntries
+            } else {
+                allEntries.filter { it.level == selectedLevel }
+            }
+        }
+    val diagnosticHeader =
+        remember(serverUrl, selectedLevel, filteredEntries.size, allEntries.size) {
+            viewModel.diagnosticHeader(
+                serverUrl = serverUrl,
+                levelFilter = selectedLevel,
+                shownEntries = filteredEntries.size,
+                totalEntries = allEntries.size,
+            )
+        }
 
     val levelCounts = remember(allEntries) { allEntries.groupingBy { it.level }.eachCount() }
 
@@ -185,9 +196,10 @@ fun LogsScreen(
 
     fun copyLogsToClipboard() {
         scope.launch {
-            val report = withContext(Dispatchers.Default) {
-                viewModel.formatReport(selectedLevel, serverUrl)
-            }
+            val report =
+                withContext(Dispatchers.Default) {
+                    viewModel.formatReport(selectedLevel, serverUrl)
+                }
             val clipboard = context.getSystemService(ClipboardManager::class.java)
             clipboard?.setPrimaryClip(ClipData.newPlainText("Mythos Library Logs", report))
             justCopied = true
@@ -195,48 +207,55 @@ fun LogsScreen(
         }
     }
 
-    val saveLogLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/octet-stream"),
-    ) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    val report = viewModel.formatReport(selectedLevel, serverUrl)
-                    runCatching {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(report.toByteArray(Charsets.UTF_8))
-                        } ?: error("Unable to open output file")
-                    }
-                }
-                result.onSuccess {
-                    Toast.makeText(context, "Logs saved", Toast.LENGTH_SHORT).show()
-                }.onFailure { err ->
-                    Toast.makeText(
-                        context,
-                        "Export failed: ${err.localizedMessage ?: "Write error"}",
-                        Toast.LENGTH_LONG,
-                    ).show()
+    val saveLogLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("application/octet-stream"),
+        ) { uri: Uri? ->
+            if (uri != null) {
+                scope.launch {
+                    val result =
+                        withContext(Dispatchers.IO) {
+                            val report = viewModel.formatReport(selectedLevel, serverUrl)
+                            runCatching {
+                                context.contentResolver.openOutputStream(uri)?.use { out ->
+                                    out.write(report.toByteArray(Charsets.UTF_8))
+                                } ?: error("Unable to open output file")
+                            }
+                        }
+                    result
+                        .onSuccess {
+                            Toast.makeText(context, "Logs saved", Toast.LENGTH_SHORT).show()
+                        }.onFailure { err ->
+                            Toast
+                                .makeText(
+                                    context,
+                                    "Export failed: ${err.localizedMessage ?: "Write error"}",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                        }
                 }
             }
         }
-    }
 
     fun shareLogs() {
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                viewModel.prepareShareIntent(selectedLevel, serverUrl)
-            }
-            result.onSuccess { intent ->
-                runCatching { context.startActivity(intent) }.onFailure {
-                    Toast.makeText(context, "No app available to share logs", Toast.LENGTH_SHORT).show()
+            val result =
+                withContext(Dispatchers.IO) {
+                    viewModel.prepareShareIntent(selectedLevel, serverUrl)
                 }
-            }.onFailure { err ->
-                Toast.makeText(
-                    context,
-                    "Share failed: ${err.localizedMessage ?: "Error"}",
-                    Toast.LENGTH_LONG,
-                ).show()
-            }
+            result
+                .onSuccess { intent ->
+                    runCatching { context.startActivity(intent) }.onFailure {
+                        Toast.makeText(context, "No app available to share logs", Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure { err ->
+                    Toast
+                        .makeText(
+                            context,
+                            "Share failed: ${err.localizedMessage ?: "Error"}",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                }
         }
     }
 
@@ -256,29 +275,31 @@ fun LogsScreen(
     }
 
     val colorScheme = MaterialTheme.colorScheme
-    val annotatedLogs = remember(diagnosticHeader, filteredEntries, colorScheme) {
-        buildLogAnnotatedString(
-            header = diagnosticHeader,
-            entries = filteredEntries,
-            headerColor = colorScheme.onSurfaceVariant,
-            timestampColor = colorScheme.onSurfaceVariant,
-            errorColor = colorScheme.error,
-            warnColor = colorScheme.tertiary,
-            infoColor = colorScheme.primary,
-            debugColor = colorScheme.onSurfaceVariant,
-            messageColor = colorScheme.onSurface,
-        )
-    }
+    val annotatedLogs =
+        remember(diagnosticHeader, filteredEntries, colorScheme) {
+            buildLogAnnotatedString(
+                header = diagnosticHeader,
+                entries = filteredEntries,
+                headerColor = colorScheme.onSurfaceVariant,
+                timestampColor = colorScheme.onSurfaceVariant,
+                errorColor = colorScheme.error,
+                warnColor = colorScheme.tertiary,
+                infoColor = colorScheme.primary,
+                debugColor = colorScheme.onSurfaceVariant,
+                messageColor = colorScheme.onSurface,
+            )
+        }
 
     Scaffold(
         containerColor = colorScheme.background,
         topBar = {
             Column {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = colorScheme.surface,
-                        titleContentColor = colorScheme.onSurface,
-                    ),
+                    colors =
+                        TopAppBarDefaults.topAppBarColors(
+                            containerColor = colorScheme.surface,
+                            titleContentColor = colorScheme.onSurface,
+                        ),
                     title = {
                         Text(
                             text = "Diagnostic Logs",
@@ -302,11 +323,12 @@ fun LogsScreen(
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = "Clear logs",
-                                tint = if (allEntries.isNotEmpty()) {
-                                    colorScheme.error
-                                } else {
-                                    colorScheme.onSurface.copy(alpha = 0.38f)
-                                },
+                                tint =
+                                    if (allEntries.isNotEmpty()) {
+                                        colorScheme.error
+                                    } else {
+                                        colorScheme.onSurface.copy(alpha = 0.38f)
+                                    },
                             )
                         }
                     },
@@ -316,16 +338,18 @@ fun LogsScreen(
         },
     ) { padding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding),
             contentAlignment = Alignment.TopCenter,
         ) {
             Column(
-                modifier = Modifier
-                    .widthIn(max = MythosLayout.contentMaxWidth)
-                    .fillMaxSize()
-                    .padding(horizontal = MythosSpacing.md, vertical = MythosSpacing.sm),
+                modifier =
+                    Modifier
+                        .widthIn(max = MythosLayout.contentMaxWidth)
+                        .fillMaxSize()
+                        .padding(horizontal = MythosSpacing.md, vertical = MythosSpacing.sm),
                 verticalArrangement = Arrangement.spacedBy(MythosSpacing.sm),
             ) {
                 LazyRow(
@@ -377,19 +401,21 @@ fun LogsScreen(
 
                 // Monospace selectable console card
                 Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
                     shape = RoundedCornerShape(MythosRadius.md),
                     color = colorScheme.surfaceContainerLowest,
                     border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.8f)),
                 ) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(colorScheme.surfaceContainerHigh)
-                                .padding(horizontal = MythosSpacing.md, vertical = 10.dp),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(colorScheme.surfaceContainerHigh)
+                                    .padding(horizontal = MythosSpacing.md, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
@@ -411,14 +437,14 @@ fun LogsScreen(
 
                         HorizontalDivider(color = colorScheme.outlineVariant)
 
-                        val bodyModifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(verticalScrollState)
-                            .let { mod ->
-                                if (wrapLines) mod else mod.horizontalScroll(horizontalScrollState)
-                            }
-                            .padding(MythosSpacing.sm)
+                        val bodyModifier =
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(verticalScrollState)
+                                .let { mod ->
+                                    if (wrapLines) mod else mod.horizontalScroll(horizontalScrollState)
+                                }.padding(MythosSpacing.sm)
 
                         Box(modifier = bodyModifier) {
                             SelectionContainer {
@@ -436,17 +462,19 @@ fun LogsScreen(
 
                 // Single clear bottom action bar: Copy (primary), Save .log (secondary), Share (tertiary)
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = MythosSpacing.xxs),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = MythosSpacing.xxs),
                     horizontalArrangement = Arrangement.spacedBy(MythosSpacing.xs),
                 ) {
                     Button(
                         onClick = ::copyLogsToClipboard,
                         shape = RoundedCornerShape(MythosRadius.sm),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .height(48.dp),
                     ) {
                         Icon(
                             imageVector = if (justCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
@@ -501,36 +529,38 @@ private fun buildLogAnnotatedString(
     infoColor: Color,
     debugColor: Color,
     messageColor: Color,
-): AnnotatedString = buildAnnotatedString {
-    withStyle(SpanStyle(color = headerColor)) {
-        append(header.trimEnd())
-        append("\n\n")
-    }
-    if (entries.isEmpty()) {
+): AnnotatedString =
+    buildAnnotatedString {
         withStyle(SpanStyle(color = headerColor)) {
-            append("(no log entries)")
+            append(header.trimEnd())
+            append("\n\n")
         }
-        return@buildAnnotatedString
+        if (entries.isEmpty()) {
+            withStyle(SpanStyle(color = headerColor)) {
+                append("(no log entries)")
+            }
+            return@buildAnnotatedString
+        }
+        entries.forEachIndexed { index, entry ->
+            if (index > 0) append('\n')
+            val levelColor =
+                when (entry.level) {
+                    LogLevel.ERROR -> errorColor
+                    LogLevel.WARN -> warnColor
+                    LogLevel.INFO -> infoColor
+                    LogLevel.DEBUG -> debugColor
+                }
+            withStyle(SpanStyle(color = timestampColor)) {
+                append(entry.timestampUtc)
+                append(' ')
+            }
+            withStyle(SpanStyle(color = levelColor, fontWeight = FontWeight.SemiBold)) {
+                append("[${entry.level.shortLabel}] ")
+                append(entry.tag)
+                append(": ")
+            }
+            withStyle(SpanStyle(color = if (entry.level == LogLevel.ERROR) errorColor else messageColor)) {
+                append(entry.message)
+            }
+        }
     }
-    entries.forEachIndexed { index, entry ->
-        if (index > 0) append('\n')
-        val levelColor = when (entry.level) {
-            LogLevel.ERROR -> errorColor
-            LogLevel.WARN -> warnColor
-            LogLevel.INFO -> infoColor
-            LogLevel.DEBUG -> debugColor
-        }
-        withStyle(SpanStyle(color = timestampColor)) {
-            append(entry.timestampUtc)
-            append(' ')
-        }
-        withStyle(SpanStyle(color = levelColor, fontWeight = FontWeight.SemiBold)) {
-            append("[${entry.level.shortLabel}] ")
-            append(entry.tag)
-            append(": ")
-        }
-        withStyle(SpanStyle(color = if (entry.level == LogLevel.ERROR) errorColor else messageColor)) {
-            append(entry.message)
-        }
-    }
-}

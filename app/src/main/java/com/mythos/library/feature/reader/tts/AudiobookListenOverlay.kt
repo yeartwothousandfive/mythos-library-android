@@ -140,16 +140,18 @@ fun AudiobookListenOverlay(
     val accentColor = if (isDark) MythosPalette.GoldenEmber else MythosPalette.AncientCopper
     val onAccentColor = if (isDark) MythosPalette.VoidNight else Color.White
     val reducedMotion = com.mythos.library.core.ui.theme.MythosThemeDefaults.reducedMotion
-    val activeCardBg = if (isDark) {
-        Color(0xFF1F2B34)
-    } else {
-        Color(0xFFFFFFFF).copy(alpha = 0.72f)
-    }
-    val controlButtonBg = if (isDark) {
-        Color(0xFF23303A)
-    } else {
-        Color(0xFFFFFFFF).copy(alpha = 0.88f)
-    }
+    val activeCardBg =
+        if (isDark) {
+            Color(0xFF1F2B34)
+        } else {
+            Color(0xFFFFFFFF).copy(alpha = 0.72f)
+        }
+    val controlButtonBg =
+        if (isDark) {
+            Color(0xFF23303A)
+        } else {
+            Color(0xFFFFFFFF).copy(alpha = 0.88f)
+        }
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -182,39 +184,45 @@ fun AudiobookListenOverlay(
         }
     }
 
-    val coverUrl = remember(book?.hasCover, book?.coverUrl, serverUrl) {
-        if (book != null && book.hasCover) resolveCoverUrl(serverUrl, book.coverUrl) else null
-    }
-    val fallbackBackdropBrush = remember {
-        Brush.verticalGradient(colors = listOf(MythosPalette.VoidNight, MythosPalette.MysticTeal))
-    }
-    val headerScrimBrush = remember(pageBg) {
-        Brush.verticalGradient(
-            colorStops = arrayOf(
-                0.0f to Color.Black.copy(alpha = 0.56f),
-                0.58f to Color.Black.copy(alpha = 0.44f),
-                0.86f to pageBg.copy(alpha = 0.88f),
-                1.0f to pageBg,
-            ),
-        )
-    }
+    val coverUrl =
+        remember(book?.hasCover, book?.coverUrl, serverUrl) {
+            if (book != null && book.hasCover) resolveCoverUrl(serverUrl, book.coverUrl) else null
+        }
+    val fallbackBackdropBrush =
+        remember {
+            Brush.verticalGradient(colors = listOf(MythosPalette.VoidNight, MythosPalette.MysticTeal))
+        }
+    val headerScrimBrush =
+        remember(pageBg) {
+            Brush.verticalGradient(
+                colorStops =
+                    arrayOf(
+                        0.0f to Color.Black.copy(alpha = 0.56f),
+                        0.58f to Color.Black.copy(alpha = 0.44f),
+                        0.86f to pageBg.copy(alpha = 0.88f),
+                        1.0f to pageBg,
+                    ),
+            )
+        }
     val baseBodyLarge = MaterialTheme.typography.bodyLarge
     val clampedFontSp = fontSizeSp.coerceIn(15, 22)
-    val activePassageStyle = remember(baseBodyLarge, clampedFontSp) {
-        baseBodyLarge.copy(
-            fontFamily = FontFamily.Serif,
-            fontSize = clampedFontSp.sp,
-            lineHeight = (clampedFontSp * 1.55f).sp,
-            fontWeight = FontWeight.Medium,
-        )
-    }
-    val inactivePassageStyle = remember(baseBodyLarge, clampedFontSp) {
-        baseBodyLarge.copy(
-            fontFamily = FontFamily.Serif,
-            fontSize = clampedFontSp.sp,
-            lineHeight = (clampedFontSp * 1.55f).sp,
-        )
-    }
+    val activePassageStyle =
+        remember(baseBodyLarge, clampedFontSp) {
+            baseBodyLarge.copy(
+                fontFamily = FontFamily.Serif,
+                fontSize = clampedFontSp.sp,
+                lineHeight = (clampedFontSp * 1.55f).sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    val inactivePassageStyle =
+        remember(baseBodyLarge, clampedFontSp) {
+            baseBodyLarge.copy(
+                fontFamily = FontFamily.Serif,
+                fontSize = clampedFontSp.sp,
+                lineHeight = (clampedFontSp * 1.55f).sp,
+            )
+        }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -223,52 +231,59 @@ fun AudiobookListenOverlay(
         Column(modifier = Modifier.fillMaxSize()) {
             // Top blurred cover header + book artwork card
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(260.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(260.dp),
             ) {
                 // Blurred cover backdrop
                 if (coverUrl != null) {
-                    val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Modifier.blur(26.dp)
-                    } else {
-                        Modifier
-                    }
+                    val blurMod =
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            Modifier.blur(26.dp)
+                        } else {
+                            Modifier
+                        }
                     SubcomposeAsyncImage(
                         model = coverUrl,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(blurMod),
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .then(blurMod),
                         error = {
                             Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(fallbackBackdropBrush),
+                                modifier =
+                                    Modifier
+                                        .fillMaxSize()
+                                        .background(fallbackBackdropBrush),
                             )
                         },
                     )
                 } else {
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(fallbackBackdropBrush),
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .background(fallbackBackdropBrush),
                     )
                 }
 
                 // Scrim blending smoothly into the reading surface below
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(headerScrimBrush),
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .background(headerScrimBrush),
                 )
 
                 Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .padding(horizontal = 16.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Spacer(modifier = Modifier.height(6.dp))
@@ -286,17 +301,19 @@ fun AudiobookListenOverlay(
                         )
 
                         Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 12.dp),
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(
                                 text = book?.title ?: "Audiobook",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFamily = FontFamily.Serif,
-                                    fontWeight = FontWeight.Bold,
-                                ),
+                                style =
+                                    MaterialTheme.typography.titleMedium.copy(
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.Bold,
+                                    ),
                                 color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -328,11 +345,12 @@ fun AudiobookListenOverlay(
                         BookCoverArtwork(
                             serverUrl = serverUrl,
                             book = book,
-                            modifier = Modifier
-                                .width(102.dp)
-                                .height(148.dp)
-                                .shadow(10.dp, RoundedCornerShape(12.dp))
-                                .clip(RoundedCornerShape(12.dp)),
+                            modifier =
+                                Modifier
+                                    .width(102.dp)
+                                    .height(148.dp)
+                                    .shadow(10.dp, RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(12.dp)),
                         )
                     }
                 }
@@ -343,9 +361,10 @@ fun AudiobookListenOverlay(
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
                 ) {
                     Text(
                         text = state.errorMessage,
@@ -358,9 +377,10 @@ fun AudiobookListenOverlay(
 
             // Synced scrolling transcript
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
             ) {
                 if (state.passages.isEmpty()) {
                     Box(
@@ -386,28 +406,32 @@ fun AudiobookListenOverlay(
                                     shape = RoundedCornerShape(14.dp),
                                     color = activeCardBg,
                                     tonalElevation = 1.dp,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onSelectPassage(index) },
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onSelectPassage(index) },
                                 ) {
                                     Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(IntrinsicSize.Min),
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .height(IntrinsicSize.Min),
                                     ) {
                                         Box(
-                                            modifier = Modifier
-                                                .width(3.5.dp)
-                                                .fillMaxHeight()
-                                                .background(accentColor),
+                                            modifier =
+                                                Modifier
+                                                    .width(3.5.dp)
+                                                    .fillMaxHeight()
+                                                    .background(accentColor),
                                         )
                                         Text(
                                             text = passage.text,
                                             style = activePassageStyle,
                                             color = inkColor,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                                            modifier =
+                                                Modifier
+                                                    .weight(1f)
+                                                    .padding(horizontal = 14.dp, vertical = 14.dp),
                                         )
                                     }
                                 }
@@ -415,12 +439,23 @@ fun AudiobookListenOverlay(
                                 Text(
                                     text = passage.text,
                                     style = inactivePassageStyle,
-                                    color = inkColor.copy(alpha = if (index < state.currentPassageIndex) 0.56f else 0.78f),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable { onSelectPassage(index) }
-                                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                                    color =
+                                        inkColor.copy(
+                                            alpha =
+                                                if (index <
+                                                    state.currentPassageIndex
+                                                ) {
+                                                    0.56f
+                                                } else {
+                                                    0.78f
+                                                },
+                                        ),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onSelectPassage(index) }
+                                            .padding(horizontal = 14.dp, vertical = 6.dp),
                                 )
                             }
                         }
@@ -429,15 +464,20 @@ fun AudiobookListenOverlay(
                     // Quick return pill if user scrolled away from the active spoken passage
                     androidx.compose.animation.AnimatedVisibility(
                         visible = !activeVisible && state.passages.isNotEmpty(),
-                        enter = fadeIn(
-                            androidx.compose.animation.core.tween(if (reducedMotion) 0 else 180),
-                        ),
-                        exit = fadeOut(
-                            androidx.compose.animation.core.tween(if (reducedMotion) 0 else 120),
-                        ),
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 8.dp),
+                        enter =
+                            fadeIn(
+                                androidx.compose.animation.core
+                                    .tween(if (reducedMotion) 0 else 180),
+                            ),
+                        exit =
+                            fadeOut(
+                                androidx.compose.animation.core
+                                    .tween(if (reducedMotion) 0 else 120),
+                            ),
+                        modifier =
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 8.dp),
                     ) {
                         Surface(
                             onClick = {
@@ -467,14 +507,16 @@ fun AudiobookListenOverlay(
             // Bottom Audiobook Transport & Controls
             Surface(
                 color = pageBg,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding(),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding(),
             ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 8.dp),
                 ) {
                     Slider(
                         value = dragFraction.coerceIn(0f, 1f),
@@ -486,11 +528,12 @@ fun AudiobookListenOverlay(
                             isDraggingSlider = false
                             onScrubChapter(dragFraction)
                         },
-                        colors = SliderDefaults.colors(
-                            thumbColor = accentColor,
-                            activeTrackColor = accentColor,
-                            inactiveTrackColor = accentColor.copy(alpha = 0.22f),
-                        ),
+                        colors =
+                            SliderDefaults.colors(
+                                thumbColor = accentColor,
+                                activeTrackColor = accentColor,
+                                inactiveTrackColor = accentColor.copy(alpha = 0.22f),
+                            ),
                         modifier = Modifier.fillMaxWidth(),
                     )
 
@@ -499,11 +542,12 @@ fun AudiobookListenOverlay(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val previewElapsed = if (isDraggingSlider) {
-                            (state.timing.totalMs * dragFraction).toLong()
-                        } else {
-                            state.timing.elapsedMs
-                        }
+                        val previewElapsed =
+                            if (isDraggingSlider) {
+                                (state.timing.totalMs * dragFraction).toLong()
+                            } else {
+                                state.timing.elapsedMs
+                            }
                         val previewRemaining = (state.timing.totalMs - previewElapsed).coerceAtLeast(0L)
 
                         Text(
@@ -518,9 +562,10 @@ fun AudiobookListenOverlay(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 8.dp),
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 8.dp),
                         )
                         Text(
                             text = "≈${NarratorPassageExtractor.formatDuration(previewRemaining)} left",
@@ -573,9 +618,13 @@ fun AudiobookListenOverlay(
                                         modifier = Modifier.size(28.dp),
                                     )
                                 } else {
+                                    val playIcon =
+                                        if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
+                                    val playDesc =
+                                        if (state.isPlaying) "Pause narration" else "Play narration"
                                     Icon(
-                                        imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = if (state.isPlaying) "Pause narration" else "Play narration",
+                                        imageVector = playIcon,
+                                        contentDescription = playDesc,
                                         tint = onAccentColor,
                                         modifier = Modifier.size(34.dp),
                                     )
@@ -635,11 +684,15 @@ fun AudiobookListenOverlay(
                             onClick = { showSpeedSheet = true },
                             modifier = Modifier.weight(1f),
                         )
-                        val timerLabel = when {
-                            state.sleepTimer == SleepTimerOption.END_OF_CHAPTER -> "Ch. end"
-                            state.sleepRemainingMs != null -> NarratorPassageExtractor.formatDuration(state.sleepRemainingMs)
-                            else -> "Timer"
-                        }
+                        val timerLabel =
+                            when {
+                                state.sleepTimer == SleepTimerOption.END_OF_CHAPTER -> "Ch. end"
+                                state.sleepRemainingMs != null ->
+                                    NarratorPassageExtractor.formatDuration(
+                                        state.sleepRemainingMs,
+                                    )
+                                else -> "Timer"
+                            }
                         AudiobookToolbarButton(
                             icon = Icons.Rounded.Timer,
                             label = timerLabel,
@@ -664,10 +717,11 @@ fun AudiobookListenOverlay(
     if (showSpeedSheet) {
         ModalBottomSheet(onDismissRequest = { showSpeedSheet = false }) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(
@@ -700,7 +754,7 @@ fun AudiobookListenOverlay(
                         FilterChip(
                             selected = kotlin.math.abs(state.speed - preset) < 0.05f,
                             onClick = { onSetSpeed(preset) },
-                            label = { Text("${preset}×") },
+                            label = { Text("$preset×") },
                         )
                     }
                 }
@@ -732,10 +786,11 @@ fun AudiobookListenOverlay(
     if (showTimerSheet) {
         ModalBottomSheet(onDismissRequest = { showTimerSheet = false }) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
@@ -752,25 +807,33 @@ fun AudiobookListenOverlay(
                             showTimerSheet = false
                         },
                         shape = RoundedCornerShape(12.dp),
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                        } else {
-                            Color.Transparent
-                        },
+                        color =
+                            if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                            } else {
+                                Color.Transparent
+                            },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            val optionColor =
+                                if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
                             Text(
                                 text = option.label,
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                color = optionColor,
                             )
                             if (selected) {
                                 Text(
@@ -791,10 +854,11 @@ fun AudiobookListenOverlay(
     if (showMoreSheet) {
         ModalBottomSheet(onDismissRequest = { showMoreSheet = false }) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(
@@ -905,15 +969,17 @@ fun AudiobookMiniPlayerBar(
         tonalElevation = 6.dp,
         shadowElevation = 6.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp)
-            .clickable(onClick = onExpand),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp)
+                .clickable(onClick = onExpand),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -932,7 +998,14 @@ fun AudiobookMiniPlayerBar(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = state.statusText.ifBlank { "${state.activeVoiceName} · ${String.format(Locale.US, "%.1f×", state.speed)}" },
+                    text =
+                        state.statusText.ifBlank {
+                            "${state.activeVoiceName} · ${String.format(
+                                Locale.US,
+                                "%.1f×",
+                                state.speed,
+                            )}"
+                        },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

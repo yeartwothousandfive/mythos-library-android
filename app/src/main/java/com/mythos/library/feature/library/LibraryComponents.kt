@@ -60,12 +60,13 @@ import com.mythos.library.core.ui.theme.tabularFigures
 import kotlin.math.roundToInt
 
 /** Maps a canonical reading status key to its semantic vector icon. */
-fun readingStatusIcon(status: String): ImageVector = when (status) {
-    "reading" -> Icons.Rounded.AutoStories
-    "finished" -> Icons.Rounded.CheckCircle
-    "paused" -> Icons.Rounded.PauseCircleOutline
-    else -> Icons.Rounded.Schedule
-}
+fun readingStatusIcon(status: String): ImageVector =
+    when (status) {
+        "reading" -> Icons.Rounded.AutoStories
+        "finished" -> Icons.Rounded.CheckCircle
+        "paused" -> Icons.Rounded.PauseCircleOutline
+        else -> Icons.Rounded.Schedule
+    }
 
 @Composable
 fun BookCoverArtwork(
@@ -74,19 +75,22 @@ fun BookCoverArtwork(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 12.dp,
 ) {
-    val fullUrl = remember(serverUrl, book.hasCover, book.coverUrl) {
-        if (book.hasCover) resolveCoverUrl(serverUrl, book.coverUrl) else null
-    }
+    val fullUrl =
+        remember(serverUrl, book.hasCover, book.coverUrl) {
+            if (book.hasCover) resolveCoverUrl(serverUrl, book.coverUrl) else null
+        }
     val shape = RoundedCornerShape(cornerRadius)
-    val spineBrush = remember {
-        Brush.horizontalGradient(
-            colorStops = arrayOf(
-                0.0f to Color.Black.copy(alpha = 0.22f),
-                0.05f to Color.White.copy(alpha = 0.14f),
-                0.12f to Color.Transparent,
-            ),
-        )
-    }
+    val spineBrush =
+        remember {
+            Brush.horizontalGradient(
+                colorStops =
+                    arrayOf(
+                        0.0f to Color.Black.copy(alpha = 0.22f),
+                        0.05f to Color.White.copy(alpha = 0.14f),
+                        0.12f to Color.Transparent,
+                    ),
+            )
+        }
 
     Surface(
         modifier = modifier.clip(shape),
@@ -110,10 +114,11 @@ fun BookCoverArtwork(
 
             // Subtle tactile book-spine sheen along the left binding edge
             Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .width(24.dp)
-                    .background(spineBrush),
+                modifier =
+                    Modifier
+                        .fillMaxHeight()
+                        .width(24.dp)
+                        .background(spineBrush),
             )
         }
     }
@@ -124,19 +129,20 @@ private fun CoverPlaceholder(title: String) {
     val container = MaterialTheme.colorScheme.tertiaryContainer
     val ink = MaterialTheme.colorScheme.onTertiaryContainer
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        container,
-                        MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors =
+                            listOf(
+                                container,
+                                MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ),
                     ),
-                ),
-            )
-            .padding(8.dp)
-            .border(1.dp, ink.copy(alpha = 0.22f), RoundedCornerShape(8.dp))
-            .padding(10.dp),
+                ).padding(8.dp)
+                .border(1.dp, ink.copy(alpha = 0.22f), RoundedCornerShape(8.dp))
+                .padding(10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -150,10 +156,11 @@ private fun CoverPlaceholder(title: String) {
             )
             Text(
                 text = title,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.SemiBold,
-                ),
+                style =
+                    MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
                 color = ink,
                 textAlign = TextAlign.Center,
                 maxLines = 3,
@@ -179,9 +186,10 @@ fun BookGridCard(
     ) {
         Column(modifier = Modifier.padding(MythosSpacing.xs)) {
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(2f / 3f),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(2f / 3f),
             ) {
                 BookCoverArtwork(
                     serverUrl = serverUrl,
@@ -240,10 +248,11 @@ fun BookGridCard(
                         progress = { (pct / 100.0).toFloat().coerceIn(0f, 1f) },
                         strokeCap = StrokeCap.Round,
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp)),
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp)),
                     )
                     Text(
                         text = "${pct.roundToInt().coerceIn(0, 100)}%",
@@ -270,9 +279,10 @@ fun BookListRow(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(MythosSpacing.sm),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(MythosSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(MythosSpacing.sm),
         ) {
@@ -280,10 +290,11 @@ fun BookListRow(
                 serverUrl = serverUrl,
                 book = book,
                 cornerRadius = MythosRadius.sm,
-                modifier = Modifier
-                    .width(62.dp)
-                    .aspectRatio(2f / 3f)
-                    .shadow(3.dp, RoundedCornerShape(MythosRadius.sm)),
+                modifier =
+                    Modifier
+                        .width(62.dp)
+                        .aspectRatio(2f / 3f)
+                        .shadow(3.dp, RoundedCornerShape(MythosRadius.sm)),
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -307,9 +318,10 @@ fun BookListRow(
                             imageVector = Icons.Rounded.Favorite,
                             contentDescription = "Favorite",
                             tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier
-                                .padding(top = 2.dp)
-                                .size(16.dp),
+                            modifier =
+                                Modifier
+                                    .padding(top = 2.dp)
+                                    .size(16.dp),
                         )
                     }
                 }
@@ -335,9 +347,10 @@ fun BookListRow(
                 val pct = book.progressPercent
                 if (pct != null && pct > 0.0) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 2.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -345,10 +358,11 @@ fun BookListRow(
                             progress = { (pct / 100.0).toFloat().coerceIn(0f, 1f) },
                             strokeCap = StrokeCap.Round,
                             trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(2.dp)),
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp)),
                         )
                         Text(
                             text = "${pct.roundToInt().coerceIn(0, 100)}%",
@@ -366,16 +380,18 @@ fun BookListRow(
                     MythosStatusPill(
                         label = formatStatusLabel(book.readingStatus),
                         icon = readingStatusIcon(book.readingStatus),
-                        containerColor = if (book.readingStatus == "reading") {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        contentColor = if (book.readingStatus == "reading") {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        containerColor =
+                            if (book.readingStatus == "reading") {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                        contentColor =
+                            if (book.readingStatus == "reading") {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                     )
                     if (book.personalRating != null) {
                         Row(
@@ -429,9 +445,10 @@ private fun CoverCornerBadge(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = contentColor,
-            modifier = Modifier
-                .padding(5.dp)
-                .size(14.dp),
+            modifier =
+                Modifier
+                    .padding(5.dp)
+                    .size(14.dp),
         )
     }
 }

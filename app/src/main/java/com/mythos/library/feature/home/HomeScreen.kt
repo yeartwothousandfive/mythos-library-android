@@ -76,9 +76,10 @@ fun HomeScreen(
 ) {
     val recentlyAdded = remember(allBooks) { allBooks.take(12) }
     val heroBook = continueReading.firstOrNull()
-    val secondaryContinue = remember(continueReading) {
-        if (continueReading.size > 1) continueReading.drop(1) else emptyList()
-    }
+    val secondaryContinue =
+        remember(continueReading) {
+            if (continueReading.size > 1) continueReading.drop(1) else emptyList()
+        }
 
     PullToRefreshBox(
         isRefreshing = isSyncing,
@@ -90,13 +91,15 @@ fun HomeScreen(
             contentAlignment = Alignment.TopCenter,
         ) {
             LazyColumn(
-                modifier = Modifier
-                    .widthIn(max = MythosLayout.contentMaxWidth)
-                    .fillMaxSize(),
-                contentPadding = PaddingValues(
-                    horizontal = MythosSpacing.md,
-                    vertical = MythosSpacing.md,
-                ),
+                modifier =
+                    Modifier
+                        .widthIn(max = MythosLayout.contentMaxWidth)
+                        .fillMaxSize(),
+                contentPadding =
+                    PaddingValues(
+                        horizontal = MythosSpacing.md,
+                        vertical = MythosSpacing.md,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(MythosSpacing.lg),
             ) {
                 if (!lastSyncError.isNullOrBlank()) {
@@ -106,9 +109,10 @@ fun HomeScreen(
                             borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.45f),
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = MythosSpacing.md, top = 10.dp, bottom = 10.dp, end = 6.dp),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = MythosSpacing.md, top = 10.dp, bottom = 10.dp, end = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(MythosSpacing.sm),
                             ) {
@@ -187,8 +191,9 @@ fun HomeScreen(
                         if (recentlyAdded.isEmpty()) {
                             EmptyStateCard(
                                 title = "Your Shelf Is Waiting",
-                                message = "Pull down to sync with your Mythos server, or upload books " +
-                                    "from the Downloads tab or Share sheet.",
+                                message =
+                                    "Pull down to sync with your Mythos server, or upload books " +
+                                        "from the Downloads tab or Share sheet.",
                                 icon = Icons.Rounded.AutoStories,
                                 actionLabel = "Refresh Library",
                                 onAction = onRefresh,
@@ -223,10 +228,11 @@ private fun LibraryStatsStrip(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min)
-                .padding(vertical = 14.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .padding(vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             StatSegment(
@@ -236,9 +242,10 @@ private fun LibraryStatsStrip(
                 modifier = Modifier.weight(1f),
             )
             VerticalDivider(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .padding(vertical = 4.dp),
+                modifier =
+                    Modifier
+                        .fillMaxHeight()
+                        .padding(vertical = 4.dp),
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
             )
             StatSegment(
@@ -248,9 +255,10 @@ private fun LibraryStatsStrip(
                 modifier = Modifier.weight(1f),
             )
             VerticalDivider(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .padding(vertical = 4.dp),
+                modifier =
+                    Modifier
+                        .fillMaxHeight()
+                        .padding(vertical = 4.dp),
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
             )
             StatSegment(
@@ -285,11 +293,12 @@ private fun StatSegment(
         )
         Text(
             text = value,
-            style = if (compactValue) {
-                MaterialTheme.typography.titleSmall
-            } else {
-                MaterialTheme.typography.headlineSmall.tabularFigures()
-            },
+            style =
+                if (compactValue) {
+                    MaterialTheme.typography.titleSmall
+                } else {
+                    MaterialTheme.typography.headlineSmall.tabularFigures()
+                },
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
@@ -321,9 +330,10 @@ private fun ContinueReadingHeroCard(
         borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(MythosSpacing.md),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(MythosSpacing.md),
             horizontalArrangement = Arrangement.spacedBy(MythosSpacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -331,10 +341,11 @@ private fun ContinueReadingHeroCard(
                 serverUrl = serverUrl,
                 book = book,
                 cornerRadius = MythosRadius.sm,
-                modifier = Modifier
-                    .width(94.dp)
-                    .aspectRatio(2f / 3f)
-                    .shadow(6.dp, RoundedCornerShape(MythosRadius.sm)),
+                modifier =
+                    Modifier
+                        .width(94.dp)
+                        .aspectRatio(2f / 3f)
+                        .shadow(6.dp, RoundedCornerShape(MythosRadius.sm)),
             )
 
             Column(
@@ -408,10 +419,11 @@ private fun ContinueReadingHeroCard(
                     progress = { (pct / 100.0).toFloat().coerceIn(0f, 1f) },
                     strokeCap = StrokeCap.Round,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp)),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp)),
                 )
             }
         }

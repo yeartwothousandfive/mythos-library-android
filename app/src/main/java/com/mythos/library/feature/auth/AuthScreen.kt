@@ -78,11 +78,12 @@ import com.mythos.library.core.ui.theme.MythosSpacing
 import com.mythos.library.core.ui.theme.MythosThemeDefaults
 import com.mythos.library.core.ui.theme.tabularFigures
 
-private val PIN_PAD_ROWS = listOf(
-    listOf('1', '2', '3'),
-    listOf('4', '5', '6'),
-    listOf('7', '8', '9'),
-)
+private val PIN_PAD_ROWS =
+    listOf(
+        listOf('1', '2', '3'),
+        listOf('4', '5', '6'),
+        listOf('7', '8', '9'),
+    )
 
 @Composable
 fun AuthScreen(
@@ -100,29 +101,33 @@ fun AuthScreen(
         viewModel.prefillServerUrl(initialServerUrl)
     }
 
-    val backdropBrush = Brush.verticalGradient(
-        colors = listOf(
-            colorScheme.primary.copy(alpha = if (isDark) 0.12f else 0.08f),
-            colorScheme.tertiary.copy(alpha = if (isDark) 0.07f else 0.03f),
-            Color.Transparent,
-        ),
-    )
+    val backdropBrush =
+        Brush.verticalGradient(
+            colors =
+                listOf(
+                    colorScheme.primary.copy(alpha = if (isDark) 0.12f else 0.08f),
+                    colorScheme.tertiary.copy(alpha = if (isDark) 0.07f else 0.03f),
+                    Color.Transparent,
+                ),
+        )
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colorScheme.background)
-            .background(backdropBrush)
-            .safeDrawingPadding()
-            .imePadding()
-            .padding(horizontal = MythosSpacing.lg, vertical = MythosSpacing.md),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(colorScheme.background)
+                .background(backdropBrush)
+                .safeDrawingPadding()
+                .imePadding()
+                .padding(horizontal = MythosSpacing.lg, vertical = MythosSpacing.md),
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier
-                .widthIn(max = MythosLayout.authCardMaxWidth)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+            modifier =
+                Modifier
+                    .widthIn(max = MythosLayout.authCardMaxWidth)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(MythosSpacing.lg),
         ) {
@@ -149,9 +154,10 @@ fun AuthScreen(
                     label = "AuthStepTransition",
                 ) { step ->
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(MythosSpacing.lg),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(MythosSpacing.lg),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(MythosSpacing.md),
                     ) {
@@ -226,34 +232,37 @@ private fun ServerUrlStepContent(
             )
         },
         isError = state.errorMessage != null,
-        supportingText = if (state.errorMessage != null) {
-            {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(text = state.errorMessage)
+        supportingText =
+            if (state.errorMessage != null) {
+                {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(text = state.errorMessage)
+                    }
                 }
-            }
-        } else {
-            { Text("HTTPS recommended · saved privately on this device") }
-        },
+            } else {
+                { Text("HTTPS recommended · saved privately on this device") }
+            },
         singleLine = true,
         enabled = !state.isBusy,
         shape = RoundedCornerShape(MythosRadius.md),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surface,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-        ),
-        keyboardOptions = KeyboardOptions(
-            keyboardType = KeyboardType.Uri,
-            imeAction = ImeAction.Go,
-        ),
+        colors =
+            OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+            ),
+        keyboardOptions =
+            KeyboardOptions(
+                keyboardType = KeyboardType.Uri,
+                imeAction = ImeAction.Go,
+            ),
         keyboardActions = KeyboardActions(onGo = { onVerifyServer() }),
         modifier = Modifier.fillMaxWidth(),
     )
@@ -262,9 +271,10 @@ private fun ServerUrlStepContent(
         onClick = onVerifyServer,
         enabled = !state.isBusy && state.serverUrlInput.isNotBlank(),
         shape = RoundedCornerShape(MythosRadius.md),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(52.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(52.dp),
     ) {
         if (state.isBusy) {
             CircularProgressIndicator(
@@ -384,35 +394,39 @@ private fun PinDotsRow(
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier
-            .padding(vertical = MythosSpacing.xs)
-            .semantics {
-                contentDescription = "$enteredLength of 6 PIN digits entered"
-            },
+        modifier =
+            Modifier
+                .padding(vertical = MythosSpacing.xs)
+                .semantics {
+                    contentDescription = "$enteredLength of 6 PIN digits entered"
+                },
     ) {
         repeat(6) { index ->
             val filled = index < enteredLength
-            val targetColor = when {
-                hasError -> MaterialTheme.colorScheme.error
-                filled -> MaterialTheme.colorScheme.primary
-                else -> Color.Transparent
-            }
+            val targetColor =
+                when {
+                    hasError -> MaterialTheme.colorScheme.error
+                    filled -> MaterialTheme.colorScheme.primary
+                    else -> Color.Transparent
+                }
             val dotColor by animateColorAsState(
                 targetValue = targetColor,
                 animationSpec = tween(if (reducedMotion) 0 else MythosMotion.FAST_MS),
                 label = "PinDotColor",
             )
-            val borderColor = when {
-                hasError -> MaterialTheme.colorScheme.error
-                filled -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.outline
-            }
+            val borderColor =
+                when {
+                    hasError -> MaterialTheme.colorScheme.error
+                    filled -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.outline
+                }
             Box(
-                modifier = Modifier
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-                    .border(1.5.dp, borderColor, CircleShape),
+                modifier =
+                    Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                        .border(1.5.dp, borderColor, CircleShape),
             )
         }
     }
