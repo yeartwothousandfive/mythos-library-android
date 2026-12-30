@@ -112,6 +112,16 @@ interface MythosDao {
     @Query("DELETE FROM sync_outbox WHERE id = :id")
     suspend fun deleteMutation(id: Long)
 
+    @Query("DELETE FROM sync_outbox WHERE id IN (:ids)")
+    suspend fun deleteMutationsByIds(ids: List<Long>)
+
+    @Query("UPDATE sync_outbox SET retryCount = :retryCount, lastError = :lastError WHERE id = :id")
+    suspend fun recordMutationFailure(
+        id: Long,
+        retryCount: Int,
+        lastError: String?,
+    )
+
     @Query("SELECT id FROM books")
     suspend fun listAllBookIds(): List<Long>
 

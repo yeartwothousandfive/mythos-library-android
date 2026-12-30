@@ -168,7 +168,7 @@ class MythosApiDtosTest {
 
         val parsed = json.decodeFromString<SyncResponseDto>(raw)
         assertTrue(parsed.ok)
-        assertFalse(parsed.fullSync)
+        assertEquals(false, parsed.fullSync)
         assertEquals(2, parsed.books.size)
 
         val first = parsed.books[0]
@@ -266,5 +266,24 @@ class MythosApiDtosTest {
         val delResp = json.decodeFromString<DeleteAnnotationResponseDto>("""{"ok": true, "deleted_id": 7}""")
         assertTrue(delResp.ok)
         assertEquals(7L, delResp.deletedId)
+    }
+
+    @Test
+    fun syncResponseDistinguishesAbsentFieldsFromEmptyCollections() {
+        val absent = json.decodeFromString<SyncResponseDto>("""{"ok": true}""")
+        assertTrue(absent.ok)
+        assertNull(absent.fullSync)
+        assertNull(absent.existingBookIds)
+        assertNull(absent.collections)
+        assertNull(absent.series)
+        assertNull(absent.smartShelves)
+
+        val explicitEmpty =
+            json.decodeFromString<SyncResponseDto>(
+                """{"ok": true, "full_sync": 1, "existing_book_ids": [], "collections": []}""",
+            )
+        assertEquals(true, explicitEmpty.fullSync)
+        assertEquals(emptyList<Long>(), explicitEmpty.existingBookIds)
+        assertEquals(emptyList<Any>(), explicitEmpty.collections)
     }
 }

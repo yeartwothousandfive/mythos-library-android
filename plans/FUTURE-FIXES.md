@@ -41,7 +41,7 @@ evidence, effort (S/M/L), and the test that proves it.
 |-------|-------|--------------|------------|--------|
 | 0 | Verification baseline, docs & hygiene | None (tests/docs only) | — | Done |
 | 1 | Sync data-integrity guards & cold-start auth hydration | Low (prevents data loss) | 0 | Done |
-| 2 | Sync protocol hardening & outbox coalescing | Medium (needs server contract check) | 0, 1 | Not started |
+| 2 | Sync protocol hardening & outbox coalescing | Medium (needs server contract check) | 0, 1 | Done |
 | 3 | Transfer, PDF/CBZ, TTS download & parser crash/data-loss fixes | Low (local only) | 0 | Not started |
 | 4 | Reader, Narrator JNI & Activity lifecycle correctness | Medium (state machine) | 0 | Not started |
 | 5 | Security hardening | Low-Medium (host pinning first) | 0 | Not started |
@@ -154,17 +154,17 @@ existing 409 semantics but rebases once.
 
 ### Tasks
 
-- [ ] **COR-02** Reject payloads unless `ok` is true, and make `fullSync`/`existingBookIds` nullable so
+- [x] **COR-02** Reject payloads unless `ok` is true, and make `fullSync`/`existingBookIds` nullable so
       "absent" is distinguishable from "empty"; skip destructive branches when absent. Evidence:
       `SyncManager.kt:115-131,149-151`, `MythosApiDtos.kt:58-61`. Effort S. Tests with PHP-default JSON shapes.
-- [ ] **COR-03** Coalesce pending progress mutations per (book, format) to the newest payload before
+- [x] **COR-03** Coalesce pending progress mutations per (book, format) to the newest payload before
       draining, and on 409 rebase once using the returned `server_progress.updated_at` (or persist and
       retry) instead of dropping silently. Evidence: `SyncManager.kt:256-268`,
       `ReaderViewModel.kt:799-810`. Effort M, risk MED. Test: offline saves A→B→C end with C on the server.
-- [ ] **PERF-08** Collapse outbox rows per (type, entityId) keeping the newest, and delete superseded IDs
+- [x] **PERF-08** Collapse outbox rows per (type, entityId) keeping the newest, and delete superseded IDs
       in one statement after success. Evidence: `SyncManager.kt:220-293`. Effort M. Test: N offline edits
       produce 1 request per entity.
-- [ ] **COR-14** Prevent poison-pill outbox loops: drop terminal 4xx client errors (400/404/422) and
+- [x] **COR-14** Prevent poison-pill outbox loops: drop terminal 4xx client errors (400/404/422) and
       malformed `payloadJson` after logging, persist `retryCount`/`lastError` on transient failures with
       a retry cap, and stop `ReaderViewModel.persistProgress` from queueing terminal 4xx responses.
       Evidence: `SyncManager.kt:227-295`, `ReaderViewModel.kt:849-853`. Effort S. Test: 404/422 and

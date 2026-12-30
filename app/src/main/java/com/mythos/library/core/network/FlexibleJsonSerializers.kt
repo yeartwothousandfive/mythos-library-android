@@ -51,6 +51,25 @@ object FlexibleBooleanSerializer : KSerializer<Boolean> {
     }
 }
 
+object FlexibleNullableBooleanSerializer : KSerializer<Boolean?> {
+    private val delegate: KSerializer<Boolean?> = Boolean.serializer().nullable
+    override val descriptor: SerialDescriptor = delegate.descriptor
+
+    override fun serialize(
+        encoder: Encoder,
+        value: Boolean?,
+    ) {
+        delegate.serialize(encoder, value)
+    }
+
+    override fun deserialize(decoder: Decoder): Boolean? {
+        if (decoder !is JsonDecoder) return delegate.deserialize(decoder)
+        val element = decoder.decodeJsonElement()
+        if (element is JsonNull) return null
+        return FlexibleBooleanSerializer.parse(element)
+    }
+}
+
 object FlexibleNullableDoubleSerializer : KSerializer<Double?> {
     private val delegate: KSerializer<Double?> = Double.serializer().nullable
     override val descriptor: SerialDescriptor = delegate.descriptor

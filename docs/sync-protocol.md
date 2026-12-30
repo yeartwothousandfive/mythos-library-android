@@ -18,12 +18,12 @@ The response (`SyncResponseDto`) is applied inside one Room transaction:
 
 | Field | Handling |
 |-------|----------|
-| `ok` | Currently informational; the client does not reject `ok:false` (Phase 2 hardening). |
-| `existing_book_ids` | The authoritative book list. **Empty list ⇒ `clearAllBooks()`**; otherwise local book IDs absent from `existing_book_ids` are deleted in ≤900-ID chunks (`deleteBooksByIds`) so libraries with ≥1,000 books stay under SQLite's variable limit. Note: an absent field still deserializes to an empty list today (Phase 2 fix). |
+| `ok` | Must be `true`; a 200 response with `ok: false` fails sync without mutating local Room state. |
+| `existing_book_ids` | Authoritative book list (nullable). **Absent/`null` ⇒ skip book deletion**; explicit empty list `[]` ⇒ `clearAllBooks()`; non-empty list ⇒ local book IDs absent from `existing_book_ids` are deleted in ≤900-ID chunks (`deleteBooksByIds`) so libraries with ≥1,000 books stay under SQLite's variable limit. |
 | `books[]` | Upserted into `books` via `@Upsert` (in-place update without deleting parent rows or cascade-wiping child rows) and `book_files`. Each book's `progress_by_format` becomes `reading_progress` rows. |
-| `full_sync` | When true, **all annotations are cleared** before the payload's annotations are upserted. Defaults to `true` when absent. |
+| `full_sync` | Nullable boolean. Only when explicitly `true` are annotations cleared before upserting; absent or `false` skips clearing. |
 | `annotations` | Bookmarks/highlights/notes upserted by `(type, id)` composite key. |
-| `collections`, `series`, `smart_shelves` | Fully replaced every sync (clear + upsert). |
+| `collections`, `series`, `smart_shelves` | Nullable lists: replaced (clear + upsert) when present; skipped when absent. |
 | `server_time_utc` | Stored as the next `since` cursor, but only when non-blank. |
 | `storage` | Used/quota bytes for the UI. |
 | `reader_preferences` | Parsed for reader settings. |
@@ -58,24 +58,34 @@ ordered `syncMutex → outboxMutex`) so overlapping syncs or background worker r
 the same mutation twice. `drainOutbox()` hydrates `SecureAuthStore.currentSession()` before
 calling `/api/v1/*` so cold-process WorkManager runs have the server URL and Bearer token loaded.
 
-`drainOutbox()` processes rows oldest-first (`createdAtEpochMs, id`):
+Before issuing HTTP calls, `drainOutbox()` drops unknown types and malformed `payloadJson` rows
+and coalesces pending mutations while preserving causal order by winning row:
 
-| Mutation | API call | Dropped when |
-|----------|----------|--------------|
-| `FAVORITE` | `POST /books/{id}/favorite` | 2xx |
-| `STATUS` | `POST /books/{id}/status` with `{reading_status}` | 2xx |
-| `RATING` | `POST /books/{id}/rating` with `{rating}` | 2xx |
-| `BOOK_DELETE` | `DELETE /books/{id}` | 2xx or **404** |
-| `PROGRESS` | `POST /books/{id}/progress` (`SaveProgressRequestDto`) | 2xx or **409** |
-| unknown type | none | always (logged and dropped for forward compatibility) |
+- `STATUS`, `RATING`, `BOOK_DELETE`: collapsed per `(type, entityId)` keeping the newest payload.
+- `PROGRESS`: collapsed per `(bookId, format)` keeping the newest payload.
+- `FAVORITE`: parity-reduced per `bookId` (an even count of toggles cancels out with 0 HTTP calls;
+  an odd count sends 1 toggle).
+- All superseded row IDs in a coalesced batch are deleted together in one `DELETE ... WHERE id IN`
+  statement once the batch resolves.
+
+| Mutation | API call | Resolution |
+|----------|----------|------------|
+| `FAVORITE` | `POST /books/{id}/favorite` | 2xx or terminal 4xx |
+| `STATUS` | `POST /books/{id}/status` with `{reading_status}` | 2xx or terminal 4xx |
+| `RATING` | `POST /books/{id}/rating` with `{rating}` | 2xx or terminal 4xx |
+| `BOOK_DELETE` | `DELETE /books/{id}` | 2xx, **404**, or terminal 4xx |
+| `PROGRESS` | `POST /books/{id}/progress` (`SaveProgressRequestDto`) | 2xx, single 409 rebase, or terminal 4xx |
+| unknown / corrupt JSON | none | dropped immediately after logging |
 
 - On `PROGRESS` success the server `updated_at` in the response is written back to the Room row.
-- On **409** the mutation is dropped: conflicts are resolved interactively in the reader, which
-  reads `server_progress` from the error body.
-- Transport errors, 4xx/5xx (other than the cases above) leave the row queued and make the worker
-  return `Result.retry()` with exponential backoff (15 s base). Malformed payload JSON is treated
-  like a failure: the row stays queued.
-- There is no per-row retry counter increment today (`retryCount`/`lastError` are unused columns).
+- On **409** during outbox drain, `SyncManager` parses `server_progress.updated_at` from the error
+  body and rebases/retries once with that timestamp; if no timestamp is returned or a second 409
+  occurs, the mutation is dropped to avoid looping.
+- Terminal client errors (`400`, `404`, `410`, `422`) and malformed `payloadJson` rows are logged
+  and dropped so they never wedge `SyncOutboxWorker`.
+- Transient errors (transport errors, 5xx, 408, 429, 401/403) increment `retryCount` and record
+  `lastError` on the representative row, making the worker return `Result.retry()` with exponential
+  backoff (15 s base) up to `MAX_OUTBOX_RETRIES` (10), after which the batch is dropped.
 
 ## Reading progress save path (reader)
 
@@ -86,9 +96,9 @@ calling `/api/v1/*` so cold-process WorkManager runs have the server URL and Bea
 3. The request carries `base_updated_at` = newest of the Room `updatedAt` and the reader's
    server-confirmed value; `force` bypasses the conflict check.
 4. HTTP 200 → server `updated_at` is written to Room and the reader state.
-5. HTTP 409 → the reader parses `server_progress` from the error body and offers resolution;
-   nothing is silently lost at that point, but an outbox-drained 409 is dropped.
-6. Network error → the same request is enqueued as a `PROGRESS` outbox row.
+5. HTTP 409 → the reader parses `server_progress` from the error body and offers resolution.
+6. Terminal 4xx (`400`/`404`/`410`/`422`) → logged and not queued.
+7. Network error or transient HTTP status → enqueued as a `PROGRESS` outbox row.
 
 ## `position_json` parity
 
@@ -110,9 +120,3 @@ formats remain comparable. Device clocks are never used as the authoritative pro
 3. Do not tighten response acceptance without confirming the live PHP contract first.
 4. Keep JSON key names (`@SerialName`) stable; the PHP serializer is lenient but the PWA shares
    these payloads.
-
-## Known gaps (tracked in `plans/FUTURE-FIXES.md`)
-
-- `ok:false` and absent `full_sync`/`existing_book_ids` can trigger destructive branches (Phase 2, `COR-02`).
-- Superseded progress/status/rating mutations are not coalesced before draining (Phase 2, `COR-03`/`PERF-08`).
-- Terminal 4xx and corrupt JSON outbox rows are not yet dropped or retry-capped (Phase 2, `COR-14`).

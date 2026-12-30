@@ -846,6 +846,13 @@ class ReaderViewModel @Inject constructor(
                 }
                 false
             }
+            SyncManager.isTerminalClientError(response.code()) -> {
+                logger.w(
+                    "Reader",
+                    "Progress save rejected with terminal HTTP ${response.code()} for bookId=${snapshot.bookId}; not queueing",
+                )
+                false
+            }
             else -> {
                 logger.w("Reader", "Progress save HTTP ${response.code()} for bookId=${snapshot.bookId}; queued in outbox")
                 syncManager.enqueueProgressSave(snapshot.bookId, request)

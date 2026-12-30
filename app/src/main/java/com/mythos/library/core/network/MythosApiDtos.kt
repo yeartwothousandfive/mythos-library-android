@@ -56,14 +56,17 @@ data class SimpleOkResponseDto(
 @Serializable
 data class SyncResponseDto(
     @Serializable(with = FlexibleBooleanSerializer::class) val ok: Boolean = false,
-    @SerialName("full_sync") @Serializable(with = FlexibleBooleanSerializer::class) val fullSync: Boolean = true,
+    val error: String? = null,
+    @SerialName("full_sync")
+    @Serializable(with = FlexibleNullableBooleanSerializer::class)
+    val fullSync: Boolean? = null,
     @SerialName("server_time_utc") val serverTimeUtc: String = "",
-    @SerialName("existing_book_ids") val existingBookIds: List<Long> = emptyList(),
+    @SerialName("existing_book_ids") val existingBookIds: List<Long>? = null,
     val books: List<BookDetailDto> = emptyList(),
     @Serializable(with = PhpSyncAnnotationsSerializer::class) val annotations: SyncAnnotationsDto = SyncAnnotationsDto(),
-    val collections: List<CollectionDto> = emptyList(),
-    val series: List<SeriesDto> = emptyList(),
-    @SerialName("smart_shelves") val smartShelves: List<SmartShelfDto> = emptyList(),
+    val collections: List<CollectionDto>? = null,
+    val series: List<SeriesDto>? = null,
+    @SerialName("smart_shelves") val smartShelves: List<SmartShelfDto>? = null,
     @SerialName("reader_preferences") @Serializable(with = PhpNullableJsonObjectSerializer::class) val readerPreferences: JsonObject? = null,
     @Serializable(with = PhpStorageSummarySerializer::class) val storage: StorageSummaryDto = StorageSummaryDto(),
 )
