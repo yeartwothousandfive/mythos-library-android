@@ -2,6 +2,7 @@ package com.mythos.library.feature.detail
 
 import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -114,6 +116,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
 import javax.inject.Inject
@@ -121,6 +124,16 @@ import kotlin.math.roundToInt
 
 private val STATUS_OPTIONS = listOf("not_started", "reading", "paused", "finished", "abandoned")
 private const val SYNOPSIS_COLLAPSE_THRESHOLD = 280
+
+internal sealed interface BookDetailLoadState {
+    data object Loading : BookDetailLoadState
+
+    data object NotFound : BookDetailLoadState
+
+    data class Loaded(
+        val book: BookEntity,
+    ) : BookDetailLoadState
+}
 
 @HiltViewModel
 class BookDetailViewModel
@@ -144,6 +157,11 @@ class BookDetailViewModel
         val isSavingAnnotation: StateFlow<Boolean> = annotationActions.isSaving
 
         fun observeBook(bookId: Long): Flow<BookEntity?> = dao.observeBook(bookId)
+
+        internal fun observeBookState(bookId: Long): Flow<BookDetailLoadState> =
+            dao.observeBook(bookId).map { entity ->
+                if (entity != null) BookDetailLoadState.Loaded(entity) else BookDetailLoadState.NotFound
+            }
 
         fun observeFiles(bookId: Long): Flow<List<BookFileEntity>> = dao.observeFilesForBook(bookId)
 
@@ -263,12 +281,13 @@ fun BookDetailScreen(
     viewModel: BookDetailViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
-    val bookFlow = remember(bookId) { viewModel.observeBook(bookId) }
+    val bookStateFlow = remember(bookId) { viewModel.observeBookState(bookId) }
     val filesFlow = remember(bookId) { viewModel.observeFiles(bookId) }
     val annotationsFlow = remember(bookId) { viewModel.observeAnnotations(bookId) }
     val downloadsFlow = remember(bookId) { viewModel.observeDownloadsForBook(bookId) }
 
-    val book by bookFlow.collectAsStateWithLifecycle(initialValue = null)
+    val bookState by bookStateFlow.collectAsStateWithLifecycle(initialValue = BookDetailLoadState.Loading)
+    val book = (bookState as? BookDetailLoadState.Loaded)?.book
     val files by filesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val annotations by annotationsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val bookDownloads by downloadsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -280,6 +299,8 @@ fun BookDetailScreen(
     var pendingDelete by remember { mutableStateOf<AnnotationEntity?>(null) }
     var pendingDeleteDownload by remember { mutableStateOf<DownloadEntity?>(null) }
     var synopsisExpanded by remember(bookId) { mutableStateOf(false) }
+
+    BackHandler(onBack = onBack)
 
     val primaryReadyFile =
         remember(files, downloadsByFile) {
@@ -374,25 +395,42 @@ fun BookDetailScreen(
             }
         },
     ) { padding ->
-        val currentBook = book
-        if (currentBook == null) {
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .padding(MythosSpacing.lg),
-                contentAlignment = Alignment.Center,
-            ) {
-                EmptyStateCard(
-                    title = "Book Unavailable",
-                    message = "This book was not found in your local cache. Sync your library and try again.",
-                    actionLabel = "Go Back",
-                    onAction = onBack,
-                )
+        val currentBook =
+            when (val loadState = bookState) {
+                BookDetailLoadState.Loading -> {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .padding(padding),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                    return@Scaffold
+                }
+                BookDetailLoadState.NotFound -> {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .padding(padding)
+                                .padding(MythosSpacing.lg),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        EmptyStateCard(
+                            title = "Book Unavailable",
+                            message =
+                                "This book was not found in your local cache. " +
+                                    "Sync your library and try again.",
+                            actionLabel = "Go Back",
+                            onAction = onBack,
+                        )
+                    }
+                    return@Scaffold
+                }
+                is BookDetailLoadState.Loaded -> loadState.book
             }
-            return@Scaffold
-        }
 
         val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
         val heroBackdrop =
