@@ -42,7 +42,7 @@ evidence, effort (S/M/L), and the test that proves it.
 | 0 | Verification baseline, docs & hygiene | None (tests/docs only) | — | Done |
 | 1 | Sync data-integrity guards & cold-start auth hydration | Low (prevents data loss) | 0 | Done |
 | 2 | Sync protocol hardening & outbox coalescing | Medium (needs server contract check) | 0, 1 | Done |
-| 3 | Transfer, PDF/CBZ, TTS download & parser crash/data-loss fixes | Low (local only) | 0 | Not started |
+| 3 | Transfer, PDF/CBZ, TTS download & parser crash/data-loss fixes | Low (local only) | 0 | Done |
 | 4 | Reader, Narrator JNI & Activity lifecycle correctness | Medium (state machine) | 0 | Not started |
 | 5 | Security hardening | Low-Medium (host pinning first) | 0 | Not started |
 | 6 | Annotation data safety | Medium (destructive cleanup) | 0, 5 | Not started |
@@ -187,14 +187,14 @@ only affect pathological input. Run the normal-book fixtures plus the new bomb/d
 
 ### Tasks
 
-- [ ] **COR-06** Map `IOException`/HTTP 5xx to `Result.retry()` with backoff; keep `Result.failure()` for
+- [x] **COR-06** Map `IOException`/HTTP 5xx to `Result.retry()` with backoff; keep `Result.failure()` for
       4xx/validation. Delete the staged upload file only after success or a definitive abort (not in
       `finally`), and clean up partial `tempFile` on staging exception. Evidence:
       `TransferWorkers.kt:155-177,479-497,635-646`. Effort S.
-- [ ] **COR-05** Use a per-attempt temp file (or refuse to start while a worker is active), cancel unique
+- [x] **COR-05** Use a per-attempt temp file (or refuse to start while a worker is active), cancel unique
       work in `removeLocalDownload`, and rethrow `CancellationException` instead of writing FAILED.
       Evidence: `TransferWorkers.kt:115-119,353-354,479-497`, `BookDetailScreen.kt:399-451`. Effort S.
-- [ ] **SEC-02 / COR-11** Read archive entries through a bounded stream (ignoring spoofable `ZipEntry.size`;
+- [x] **SEC-02 / COR-11** Read archive entries through a bounded stream (ignoring spoofable `ZipEntry.size`;
       per-entry and per-book budget), cap cached chapter text, and add decompression/allocation ceilings in
       `MobiParser`: `MAX_RECORD_BYTES`, `MAX_TOTAL_TEXT_BYTES`, `MAX_SECTION_BYTES`, `tagxLength` bounds
       before `ArrayList` allocation (`MobiParser.kt:322-325`), `loadKf8Text` `totalFragLen` cap
@@ -203,21 +203,21 @@ only affect pathological input. Run the normal-book fixtures plus the new bomb/d
       `parseHeader` size checks (`MobiParser.kt:988-1025`). Evidence: `ReaderEngines.kt:480-485,541`,
       `EpubParser.kt:114-119`, `MobiParser.kt:97-122,153-195,234-284,322-325,735-741,988-1025`. Effort M.
       Test: high-ratio zip and crafted MOBI/KF8 fixtures abort gracefully; normal books still open.
-- [ ] **SEC-05** Depth/cycle guards & close safety: iterative DOM walk or depth cap in `HtmlBlockParser`,
+- [x] **SEC-05** Depth/cycle guards & close safety: iterative DOM walk or depth cap in `HtmlBlockParser`,
       visited/depth guard in HUFF decompression and `readKf8Toc` cyclic `parent` walk (`MobiParser.kt:793-809`),
       CSS `@media`/`@supports` nesting limit (`SimpleCss.kt:65-73`), and `@Synchronized` + `closed` flag in
       `MobiParser.close()` plus `runCatching` on `mobi-flow:` (`MobiParser.kt:61-63,877-892`). Effort S.
-- [ ] **COR-15** Fix `PdfBookReaderView` / `CbzBookReaderView` resource safety: guard `page.width > 0`
+- [x] **COR-15** Fix `PdfBookReaderView` / `CbzBookReaderView` resource safety: guard `page.width > 0`
       and cap `targetHeight` (`<= 2048`/`4096`), track `ParcelFileDescriptor`/`PdfRenderer`/`ZipFile` in
       `AtomicReference` to close on `LaunchedEffect` cancellation, and serialize `PdfRenderer.close()`
       with `renderMutex` + closed flag. Evidence: `ReaderEngines.kt:198-227,301-321,388-425`. Effort S.
-- [ ] **COR-16** Fix `VoiceModelRepository` download/playback reliability: claim `activeDownloads`
+- [x] **COR-16** Fix `VoiceModelRepository` download/playback reliability: claim `activeDownloads`
       atomically (`putIfAbsent` + `remove(voiceId, job)`), cancel the OkHttp `Call` on coroutine cancel,
       `join()` cancelled install in `removeVoice()` before `deleteRecursively()`, cap `.tar.bz2`/`.mp3`
       download bytes and `VoiceArchiveExtractor` entry count, leave `AudioTrack`/`MediaPlayer` `release()`
       to owning coroutine `finally` blocks, and surface `MediaPlayer` errors via `resumeWithException`.
       Evidence: `VoiceModelRepository.kt:178-305,348-466`, `VoiceArchiveExtractor.kt:42-78`. Effort M.
-- [ ] **PERF-06 / COR** Never retry chapter pagination on the main thread: retry on `Dispatchers.Default`
+- [x] **PERF-06 / COR** Never retry chapter pagination on the main thread: retry on `Dispatchers.Default`
       with a fresh measurer, or surface the error. Evidence: `EpubMobiReader.kt:770-790`. Effort S.
 
 ### Exit criteria

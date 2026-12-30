@@ -48,8 +48,15 @@ class SimpleCss private constructor(
         private val COMMENT = Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL)
         private val SIMPLE_SELECTOR = Regex("^([a-zA-Z][a-zA-Z0-9]*)?((?:\\.[-_a-zA-Z0-9]+)+)?$")
 
-        fun parse(css: String?): SimpleCss {
-            if (css.isNullOrBlank()) return EMPTY
+        private const val MAX_NESTING_DEPTH = 16
+
+        fun parse(css: String?): SimpleCss = parse(css, depth = 0)
+
+        private fun parse(
+            css: String?,
+            depth: Int,
+        ): SimpleCss {
+            if (css.isNullOrBlank() || depth > MAX_NESTING_DEPTH) return EMPTY
             val byTag = HashMap<String, MutableMap<String, String>>()
             val byClass = HashMap<String, MutableMap<String, String>>()
             val byTagClass = HashMap<String, MutableMap<String, String>>()
@@ -64,8 +71,11 @@ class SimpleCss private constructor(
                 i = close + 1
                 if (selectorText.startsWith("@")) {
                     // @media screen / @supports: descend into nested rules; skip @font-face, @page, etc.
-                    if (selectorText.startsWith("@media") || selectorText.startsWith("@supports")) {
-                        val nested = parse(body)
+                    if (
+                        depth < MAX_NESTING_DEPTH &&
+                        (selectorText.startsWith("@media") || selectorText.startsWith("@supports"))
+                    ) {
+                        val nested = parse(body, depth + 1)
                         merge(byTag, nested.byTag)
                         merge(byClass, nested.byClass)
                         merge(byTagClass, nested.byTagClass)

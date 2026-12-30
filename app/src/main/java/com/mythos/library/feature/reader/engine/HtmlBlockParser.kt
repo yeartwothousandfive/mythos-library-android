@@ -54,7 +54,7 @@ class HtmlBlockParser(
             initial.copyInto(pathStack)
             pathDepth = initial.size
         }
-        walkChildren(body)
+        walkChildren(body, depth = 0)
         flush()
         // Anchors at the very end of a chapter attach to the last block so links still resolve.
         if (pendingAnchors.isNotEmpty() && blocks.isNotEmpty()) {
@@ -80,7 +80,11 @@ class HtmlBlockParser(
     private fun snapshotPath(depth: Int = pathDepth): IntArray =
         pathStack.copyOf(depth.coerceAtLeast(0))
 
-    private fun walkChildren(el: Element) {
+    private fun walkChildren(
+        el: Element,
+        depth: Int,
+    ) {
+        if (depth >= MAX_DOM_DEPTH) return
         var elementIndex = 0
         for (child in el.childNodes()) {
             when (child) {
@@ -88,7 +92,7 @@ class HtmlBlockParser(
                 is Element -> {
                     val idx = elementIndex++
                     pushPath(idx)
-                    visitElement(child, idx)
+                    visitElement(child, idx, depth + 1)
                     popPath()
                 }
                 else -> Unit
@@ -136,7 +140,11 @@ class HtmlBlockParser(
         if (trackPaths && blockPath == null) blockPath = snapshotPath(depth)
     }
 
-    private fun visitElement(el: Element, elementIndex: Int) {
+    private fun visitElement(
+        el: Element,
+        elementIndex: Int,
+        depth: Int,
+    ) {
         val tag = localName(el)
         if (tag in SKIPPED_TAGS) return
         if (el.hasAttr("hidden")) return
@@ -193,7 +201,7 @@ class HtmlBlockParser(
             if (tag == "td" || tag == "th") {
                 if (sb.isNotEmpty() && sb.last() != '\n') sb.append(CELL_SEPARATOR)
             }
-            withInline(inlineStyles, linkTarget) { walkChildren(el) }
+            withInline(inlineStyles, linkTarget) { walkChildren(el, depth) }
             return
         }
 
@@ -206,7 +214,7 @@ class HtmlBlockParser(
             markBlockStart()
             sb.append(marker)
         }
-        withInline(inlineStyles, linkTarget) { walkChildren(el) }
+        withInline(inlineStyles, linkTarget) { walkChildren(el, depth) }
         flush()
         ctx = saved
     }
@@ -360,6 +368,7 @@ class HtmlBlockParser(
     }
 
     companion object {
+        internal const val MAX_DOM_DEPTH = 128
         private const val CELL_SEPARATOR = "  \u00B7  "
 
         private fun isHtmlWhitespace(ch: Char): Boolean =

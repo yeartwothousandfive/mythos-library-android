@@ -159,6 +159,133 @@ class MobiEpubEdgeCaseTest {
         assertTrue(error.message.orEmpty().contains("spine is empty"))
     }
 
+    // ---------------------------------------------------------------- SEC-02 / COR-11 / SEC-05
+
+    @Test
+    fun epubZipBombChapterAbortsGracefullyInsteadOfOom() {
+        // Compress > MAX_TEXT_ENTRY_BYTES of spaces into a tiny zip (~10 KB on disk).
+        val file = temp.newFile("bomb-${System.nanoTime()}.epub")
+        val opf =
+            """
+            <?xml version="1.0"?>
+            <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+              <manifest><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+              <spine><itemref idref="ch1"/></spine>
+            </package>
+            """.trimIndent()
+        ZipOutputStream(file.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("OEBPS/content.opf"))
+            zip.write(opf.toByteArray(StandardCharsets.UTF_8))
+            zip.closeEntry()
+
+            zip.putNextEntry(ZipEntry("OEBPS/ch1.xhtml"))
+            val chunk = ByteArray(64 * 1024) { ' '.code.toByte() }
+            val chunksNeeded = ((EpubParser.MAX_TEXT_ENTRY_BYTES / chunk.size) + 2).toInt()
+            repeat(chunksNeeded) { zip.write(chunk) }
+            zip.closeEntry()
+        }
+
+        NativeBookLoader.open(file).use { book ->
+            assertThrows(java.io.IOException::class.java) {
+                book.content.chapters
+                    .single()
+                    .blocks
+            }
+        }
+    }
+
+    @Test
+    fun hostileMobiHeadersTagxAndCyclicHuffAbortGracefully() {
+        // 1. Truncated MOBI header (<132 bytes)
+        val shortHeader = ByteArray(64).apply { "MOBI".toByteArray(ASCII).copyInto(this, 16) }
+        assertThrows(IllegalStateException::class.java) {
+            NativeBookLoader.open(writeTemp(".mobi", buildPdb(listOf(shortHeader))))
+        }
+
+        // 2. Cyclic HUFF dictionary entry (entry 1 marked compressed -> decodes entry 1 -> cycle)
+        val cyclicCdic =
+            ByteArray(16 + 10 + 1).apply {
+                "CDIC".toByteArray(ASCII).copyInto(this, 0)
+                putU32(4, 16)
+                putU32(8, 2)
+                putU32(12, 1)
+                putU16(16, 4)
+                putU16(18, 8)
+                putU16(20, 0x8001)
+                this[22] = 'A'.code.toByte()
+                putU16(24, 1) // 0x8000 NOT set -> recursively decompresses byte 0x00 -> entry 1 again!
+                this[26] = 0
+            }
+        val cyclicMobi =
+            buildPdb(
+                listOf(
+                    mobiHeader(compression = 17480, numTextRecords = 1, huffcdic = 2, numHuffcdic = 2),
+                    byteArrayOf(0),
+                    huffRecord(),
+                    cyclicCdic,
+                ),
+            )
+        val err =
+            assertThrows(IllegalStateException::class.java) {
+                NativeBookLoader.open(writeTemp(".mobi", cyclicMobi))
+            }
+        assertTrue(err.message.orEmpty().contains("Cyclic HUFF"))
+
+        // 3. Malicious tagxLength far exceeding TAGX buffer must fail without huge allocation
+        val badTagx =
+            ByteArray(12).apply {
+                "TAGX".toByteArray(ASCII).copyInto(this, 0)
+                putU32(4, 0x70000000L)
+                putU32(8, 0)
+            }
+        val badSkelMobi =
+            buildPdb(
+                listOf(
+                    mobiHeader(version = 8, compression = 1, numTextRecords = 1, skel = 2, frag = 3),
+                    "<html><body><p>x</p></body></html>".toByteArray(ASCII),
+                    indxHeader(numRecords = 0, tagx = badTagx),
+                    emptyIndxHeader(),
+                ),
+            )
+        assertThrows(IllegalStateException::class.java) {
+            NativeBookLoader.open(writeTemp(".azw3", badSkelMobi))
+        }
+    }
+
+    @Test
+    fun deeplyNestedHtmlAndCssCompleteWithoutStackOverflow() {
+        val deepHtml =
+            buildString {
+                append("<html><body>")
+                repeat(1500) { append("<div>") }
+                append("<p>Bottom</p>")
+                repeat(1500) { append("</div>") }
+                append("</body></html>")
+            }
+        val doc = HtmlBlockParser.parseDocument(deepHtml, xhtml = false)
+        val blocks = HtmlBlockParser(resolveLink = { null }, resolveImage = { null }).parse(doc)
+        assertTrue(blocks.size <= 1) // safely capped, never StackOverflowError
+
+        val deepCss =
+            buildString {
+                repeat(300) { append("@media screen { ") }
+                append("p { font-weight: bold; }")
+                repeat(300) { append(" }") }
+            }
+        val parsedCss = SimpleCss.parse(deepCss)
+        assertTrue(parsedCss.declarationsFor("p", emptyList(), null).isEmpty())
+    }
+
+    @Test
+    fun closedMobiParserReturnsNullForResourceLookupsSafely() {
+        val bytes = buildPdb(listOf(mobiHeader(compression = 1, numTextRecords = 1), "<p>Hi</p>".toByteArray(ASCII)))
+        val book = NativeBookLoader.open(writeTemp(".mobi", bytes))
+        book.close()
+        book.close() // idempotent close
+        assertEquals(null, book.content.loadResource("mobi-flow:0"))
+        assertEquals(null, book.content.loadResource("mobi-res:0"))
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private fun readMobi(bytes: ByteArray): BookContent {

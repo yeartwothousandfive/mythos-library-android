@@ -23,6 +23,7 @@ data class ExtractedVoiceModel(
 object VoiceArchiveExtractor {
 
     private const val MAX_EXTRACTED_BYTES = 250L * 1024L * 1024L
+    internal const val MAX_ARCHIVE_ENTRIES = 4_096
 
     fun extractTarBz2(archiveStream: InputStream, targetDir: File): ExtractedVoiceModel {
         if (targetDir.exists()) {
@@ -34,6 +35,7 @@ object VoiceArchiveExtractor {
 
         val canonicalTarget = targetDir.canonicalFile
         var totalWritten = 0L
+        var entryCount = 0
         val buffer = ByteArray(16 * 1024)
 
         BufferedInputStream(archiveStream).use { buffered ->
@@ -41,6 +43,10 @@ object VoiceArchiveExtractor {
                 TarArchiveInputStream(bz2).use { tar ->
                     while (true) {
                         val entry = tar.nextEntry ?: break
+                        entryCount++
+                        if (entryCount > MAX_ARCHIVE_ENTRIES) {
+                            throw IOException("Voice archive exceeded safety entry count limit ($MAX_ARCHIVE_ENTRIES)")
+                        }
                         val rawName = entry.name.trimStart('/')
                         if (rawName.isEmpty()) continue
 

@@ -155,6 +155,23 @@ class NarratorEngineTest {
         assertNull(VoiceArchiveExtractor.inspectInstalledDir(emptyDir))
     }
 
+    @Test(expected = IOException::class)
+    fun rejectsVoiceArchiveExceedingMaxEntryCount() {
+        val baos = ByteArrayOutputStream()
+        BZip2CompressorOutputStream(baos).use { bz2 ->
+            TarArchiveOutputStream(bz2).use { tar ->
+                for (i in 0..VoiceArchiveExtractor.MAX_ARCHIVE_ENTRIES) {
+                    val entry = TarArchiveEntry("vits-piper-bomb/f$i.txt")
+                    entry.size = 0L
+                    tar.putArchiveEntry(entry)
+                    tar.closeArchiveEntry()
+                }
+            }
+        }
+        val targetDir = tempFolder.newFolder("too-many-entries")
+        VoiceArchiveExtractor.extractTarBz2(ByteArrayInputStream(baos.toByteArray()), targetDir)
+    }
+
     @Test
     fun keepsScreenAwakeOnlyWhileNarratorIsActiveAndRunning() {
         assertEquals(false, NarratorUiState(isActive = false, isPlaying = false, isPreparing = false).shouldKeepScreenAwake)

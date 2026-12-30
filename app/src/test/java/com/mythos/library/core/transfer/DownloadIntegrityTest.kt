@@ -91,6 +91,22 @@ class DownloadIntegrityTest {
         }
     }
 
+    @Test
+    fun retryPolicyRetriesTransientErrorsUpToCapAndRejectsClientErrors() {
+        assertTrue(TransferRetryPolicy.isRetryable(java.io.IOException("reset"), runAttemptCount = 0))
+        assertTrue(TransferRetryPolicy.isRetryable(TransferHttpException(503, "unavailable"), runAttemptCount = 0))
+        assertTrue(TransferRetryPolicy.isRetryable(TransferHttpException(429, "rate limited"), runAttemptCount = 0))
+        assertTrue(!TransferRetryPolicy.isRetryable(TransferHttpException(404, "not found"), runAttemptCount = 0))
+        assertTrue(!TransferRetryPolicy.isRetryable(TransferHttpException(422, "invalid"), runAttemptCount = 0))
+        assertTrue(!TransferRetryPolicy.isRetryable(IllegalStateException("bad sha"), runAttemptCount = 0))
+        assertTrue(
+            !TransferRetryPolicy.isRetryable(
+                java.io.IOException("still down"),
+                runAttemptCount = TransferRetryPolicy.MAX_RETRY_ATTEMPTS,
+            ),
+        )
+    }
+
     private companion object {
         const val EXPECTED = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         const val OTHER = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"

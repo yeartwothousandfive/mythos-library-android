@@ -70,4 +70,18 @@ class ReaderHelpersTest {
         assertTrue(ReaderHelpers.paragraphSpacingSp(0) > 0f)
         assertTrue(ReaderHelpers.paragraphSpacingSp(-5) > 0f)
     }
+
+    @Test
+    fun pdfRenderDimensionsGuardInvalidBoundsAndCapExtremeAspectRatios() {
+        assertEquals(null, ReaderHelpers.computePdfRenderDimensions(0, 800))
+        assertEquals(null, ReaderHelpers.computePdfRenderDimensions(600, -1))
+
+        val normal = ReaderHelpers.computePdfRenderDimensions(612, 792)!!
+        assertEquals(1224, normal.first)
+        assertEquals(1584, normal.second)
+
+        val tallBanner = ReaderHelpers.computePdfRenderDimensions(10, 100_000)!!
+        assertTrue(tallBanner.first >= 1)
+        assertEquals(ReaderHelpers.MAX_PDF_RENDER_HEIGHT, tallBanner.second)
+    }
 }

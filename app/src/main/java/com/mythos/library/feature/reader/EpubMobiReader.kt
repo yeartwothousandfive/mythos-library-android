@@ -47,6 +47,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -683,6 +685,8 @@ private fun PaginatedBookReader(
             .background(Color(theme.bgArgb)),
     ) {
         val density = LocalDensity.current
+        val fontFamilyResolver = LocalFontFamilyResolver.current
+        val layoutDirection = LocalLayoutDirection.current
         val viewportHeightPx = with(density) { maxHeight.toPx() }
         val contentWidthPx = with(density) {
             (maxWidth - (PAGE_HORIZONTAL_PADDING_DP * 2).dp).coerceAtLeast(0.dp).roundToPx()
@@ -753,41 +757,51 @@ private fun PaginatedBookReader(
             chapterCache.get(chapterIndex)?.let { return it }
             val chapter = content.chapters.getOrNull(chapterIndex) ?: return emptyList()
             val blocks = withContext(Dispatchers.IO) { chapter.blocks }
-            val computed = try {
-                withContext(Dispatchers.Default) {
-                    paginationMutex.withLock {
-                        paginateChapter(
-                            chapterIndex = chapter.index,
-                            blocks = blocks,
-                            textMeasurer = textMeasurer,
-                            widthPx = layoutKey.widthPx,
-                            heightPx = layoutKey.heightPx,
-                            fontSizeSp = layoutKey.fontSizeSp,
-                            density = density,
-                        )
+            val computed =
+                try {
+                    withContext(Dispatchers.Default) {
+                        paginationMutex.withLock {
+                            paginateChapter(
+                                chapterIndex = chapter.index,
+                                blocks = blocks,
+                                textMeasurer = textMeasurer,
+                                widthPx = layoutKey.widthPx,
+                                heightPx = layoutKey.heightPx,
+                                fontSizeSp = layoutKey.fontSizeSp,
+                                density = density,
+                            )
+                        }
+                    }
+                } catch (err: CancellationException) {
+                    throw err
+                } catch (err: Throwable) {
+                    currentOnLog(
+                        LogLevel.WARN,
+                        "Background pagination failed for section ${chapter.index}, retrying off main with fresh measurer: " +
+                            (err.localizedMessage ?: err.javaClass.simpleName),
+                        err,
+                    )
+                    withContext(Dispatchers.Default) {
+                        paginationMutex.withLock {
+                            val freshMeasurer =
+                                TextMeasurer(
+                                    defaultFontFamilyResolver = fontFamilyResolver,
+                                    defaultDensity = density,
+                                    defaultLayoutDirection = layoutDirection,
+                                    cacheSize = 0,
+                                )
+                            paginateChapter(
+                                chapterIndex = chapter.index,
+                                blocks = blocks,
+                                textMeasurer = freshMeasurer,
+                                widthPx = layoutKey.widthPx,
+                                heightPx = layoutKey.heightPx,
+                                fontSizeSp = layoutKey.fontSizeSp,
+                                density = density,
+                            )
+                        }
                     }
                 }
-            } catch (err: CancellationException) {
-                throw err
-            } catch (err: Throwable) {
-                currentOnLog(
-                    LogLevel.WARN,
-                    "Background pagination failed for section ${chapter.index}, retrying on main thread: " +
-                        (err.localizedMessage ?: err.javaClass.simpleName),
-                    err,
-                )
-                paginationMutex.withLock {
-                    paginateChapter(
-                        chapterIndex = chapter.index,
-                        blocks = blocks,
-                        textMeasurer = textMeasurer,
-                        widthPx = layoutKey.widthPx,
-                        heightPx = layoutKey.heightPx,
-                        fontSizeSp = layoutKey.fontSizeSp,
-                        density = density,
-                    )
-                }
-            }
             chapterCache.put(chapterIndex, computed)
             cacheRevision += 1
             return computed

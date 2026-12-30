@@ -1,6 +1,29 @@
 package com.mythos.library.core.transfer
 
 import java.io.File
+import java.io.IOException
+
+internal class TransferHttpException(
+    val httpCode: Int,
+    message: String,
+) : Exception(message)
+
+internal object TransferRetryPolicy {
+    const val MAX_RETRY_ATTEMPTS = 5
+
+    fun isRetryable(
+        err: Throwable,
+        runAttemptCount: Int,
+        maxRetries: Int = MAX_RETRY_ATTEMPTS,
+    ): Boolean {
+        if (runAttemptCount >= maxRetries) return false
+        return when (err) {
+            is TransferHttpException -> err.httpCode == 408 || err.httpCode == 429 || err.httpCode >= 500
+            is IOException -> true
+            else -> false
+        }
+    }
+}
 
 /**
  * Pure helpers for the final steps of a download: integrity verification and moving the

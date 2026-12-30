@@ -19,11 +19,24 @@ class EpubParser private constructor(private val zip: ZipFile) : Closeable {
     private data class ManifestItem(val id: String, val path: String, val mediaType: String, val properties: String)
 
     private val entryNames: Map<String, String> by lazy {
-        zip.entries().asSequence().associate { it.name.lowercase() to it.name }
+        val map = LinkedHashMap<String, String>()
+        val entries = zip.entries()
+        var count = 0
+        while (entries.hasMoreElements()) {
+            count++
+            if (count > MAX_ZIP_ENTRIES) {
+                throw java.io.IOException("EPUB archive exceeded max entry count ($MAX_ZIP_ENTRIES)")
+            }
+            val name = entries.nextElement().name
+            map[name.lowercase()] = name
+        }
+        map
     }
 
     @Volatile
     private var closed = false
+
+    private var cumulativeBytesRead = 0L
 
     @Synchronized
     override fun close() {
@@ -85,7 +98,7 @@ class EpubParser private constructor(private val zip: ZipFile) : Closeable {
             format = BookFormat.EPUB,
             chapters = chapters,
             toc = toc,
-            resources = ResourceLoader { key -> readBytes(key) },
+            resources = ResourceLoader { key -> runCatching { readBytes(key) }.getOrNull() },
         )
     }
 
@@ -107,18 +120,30 @@ class EpubParser private constructor(private val zip: ZipFile) : Closeable {
     @Synchronized
     private fun entryUncompressedSize(path: String): Long {
         if (closed) return 1L
-        return entry(path)?.size?.takeIf { it > 0L } ?: 1L
+        return entry(path)?.size?.takeIf { it > 0L }?.coerceAtMost(MAX_ENTRY_BYTES) ?: 1L
     }
 
     @Synchronized
-    fun readBytes(path: String): ByteArray? {
+    fun readBytes(
+        path: String,
+        maxEntryBytes: Long = MAX_ENTRY_BYTES,
+    ): ByteArray? {
         if (closed) return null
         val e = entry(path) ?: return null
-        if (e.size > MAX_ENTRY_BYTES) return null
-        return zip.getInputStream(e).use { it.readBytes() }
+        val remainingBudget = (MAX_BOOK_READ_BYTES - cumulativeBytesRead).coerceAtLeast(0L)
+        if (remainingBudget == 0L) {
+            throw java.io.IOException("EPUB cumulative read budget exceeded ($MAX_BOOK_READ_BYTES bytes)")
+        }
+        val effectiveCap = minOf(maxEntryBytes, remainingBudget)
+        val bytes =
+            zip.getInputStream(e).use { stream ->
+                ParserUtils.readStreamBounded(stream, effectiveCap)
+            }
+        cumulativeBytesRead += bytes.size.toLong()
+        return bytes
     }
 
-    fun readText(path: String): String? = readBytes(path)?.let(::decodeText)
+    fun readText(path: String): String? = readBytes(path, MAX_TEXT_ENTRY_BYTES)?.let(::decodeText)
 
     private fun collectCss(
         doc: Document,
@@ -151,7 +176,12 @@ class EpubParser private constructor(private val zip: ZipFile) : Closeable {
         val rootList = tocNav.children().firstOrNull { HtmlBlockParser.localName(it) == "ol" || HtmlBlockParser.localName(it) == "ul" }
             ?: return emptyList()
         val out = ArrayList<TocEntry>()
-        fun walk(list: Element, depth: Int) {
+
+        fun walk(
+            list: Element,
+            depth: Int,
+        ) {
+            if (depth >= MAX_TOC_DEPTH) return
             for (li in list.children()) {
                 if (HtmlBlockParser.localName(li) != "li") continue
                 val link = li.children().firstOrNull { HtmlBlockParser.localName(it) == "a" || HtmlBlockParser.localName(it) == "span" }
@@ -178,7 +208,12 @@ class EpubParser private constructor(private val zip: ZipFile) : Closeable {
         val doc = Jsoup.parse(textEntry(ncxItem.path) ?: return emptyList(), "", Parser.xmlParser())
         val ncxDir = ncxItem.path.substringBeforeLast('/', "")
         val out = ArrayList<TocEntry>()
-        fun walk(parent: Element, depth: Int) {
+
+        fun walk(
+            parent: Element,
+            depth: Int,
+        ) {
+            if (depth >= MAX_TOC_DEPTH) return
             for (np in parent.children()) {
                 if (HtmlBlockParser.localName(np) != "navpoint") continue
                 val label = np.children().firstOrNull { HtmlBlockParser.localName(it) == "navlabel" }?.text()?.trim().orEmpty()
@@ -217,7 +252,11 @@ class EpubParser private constructor(private val zip: ZipFile) : Closeable {
     }
 
     companion object {
-        private const val MAX_ENTRY_BYTES = 64L * 1024 * 1024
+        internal const val MAX_ENTRY_BYTES = 16L * 1024 * 1024
+        internal const val MAX_TEXT_ENTRY_BYTES = 8L * 1024 * 1024
+        internal const val MAX_BOOK_READ_BYTES = 256L * 1024 * 1024
+        private const val MAX_ZIP_ENTRIES = 20_000
+        private const val MAX_TOC_DEPTH = 64
         private val XML_ENCODING_REGEX = Regex("encoding=[\"']([A-Za-z0-9._-]+)[\"']")
 
         fun open(file: File): EpubParser = EpubParser(ZipFile(file))
