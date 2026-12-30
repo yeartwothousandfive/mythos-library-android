@@ -1,6 +1,7 @@
 package com.mythos.library
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -33,7 +34,6 @@ import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
-
     @Inject
     lateinit var authStore: SecureAuthStore
 
@@ -45,16 +45,25 @@ class MainActivity : ComponentActivity() {
 
     private var incomingUploads by mutableStateOf<List<IncomingUploadRequest>>(emptyList())
 
+    @Volatile
+    private var isSessionLoaded = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splashScreen = installSplashScreen()
+        splashScreen.setKeepOnScreenCondition { !isSessionLoaded }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) {
             captureIncomingIntent(intent)
+        } else {
+            incomingUploads = restoreIncomingUploads(savedInstanceState)
         }
 
         setContent {
             val loadedSession by authStore.sessionFlow.collectAsStateWithLifecycle<AuthSession?>(initialValue = null)
+            if (loadedSession != null) {
+                isSessionLoaded = true
+            }
             val session = loadedSession ?: AuthSession()
             val isWakingServer by statusTracker.isWakingServer.collectAsStateWithLifecycle()
             var readerBookId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -84,11 +93,12 @@ class MainActivity : ComponentActivity() {
                         readerFileId = null
                         readerInitialPositionJson = null
                     } else {
-                        Toast.makeText(
-                            this@MainActivity,
-                            "Sign in to upload the selected book to Mythos Library.",
-                            Toast.LENGTH_LONG,
-                        ).show()
+                        Toast
+                            .makeText(
+                                this@MainActivity,
+                                "Sign in to upload the selected book to Mythos Library.",
+                                Toast.LENGTH_LONG,
+                            ).show()
                     }
                 }
             }
@@ -98,6 +108,7 @@ class MainActivity : ComponentActivity() {
                     val activeReaderBook = readerBookId
                     val activeReaderFile = readerFileId
                     when {
+                        loadedSession == null -> Unit
                         showLogs -> {
                             LogsScreen(
                                 serverUrl = session.serverUrl,
@@ -143,6 +154,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        saveIncomingUploads(outState, incomingUploads)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -154,6 +170,37 @@ class MainActivity : ComponentActivity() {
         if (extracted.isNotEmpty()) {
             appLogger.i("Share", "Captured ${extracted.size} incoming file(s) via ${intent?.action}")
             incomingUploads = (incomingUploads + extracted).distinctBy { it.uri }
+        }
+    }
+
+    internal companion object {
+        private const val STATE_INCOMING_UPLOAD_URIS = "incoming_upload_uris"
+        private const val STATE_INCOMING_UPLOAD_MIMES = "incoming_upload_mimes"
+
+        fun saveIncomingUploads(
+            outState: Bundle,
+            uploads: List<IncomingUploadRequest>,
+        ) {
+            if (uploads.isEmpty()) return
+            outState.putStringArrayList(
+                STATE_INCOMING_UPLOAD_URIS,
+                ArrayList(uploads.map { it.uri.toString() }),
+            )
+            outState.putStringArrayList(
+                STATE_INCOMING_UPLOAD_MIMES,
+                ArrayList(uploads.map { it.mimeType.orEmpty() }),
+            )
+        }
+
+        fun restoreIncomingUploads(savedInstanceState: Bundle): List<IncomingUploadRequest> {
+            val uris = savedInstanceState.getStringArrayList(STATE_INCOMING_UPLOAD_URIS) ?: return emptyList()
+            val mimes = savedInstanceState.getStringArrayList(STATE_INCOMING_UPLOAD_MIMES).orEmpty()
+            return uris
+                .mapIndexedNotNull { idx, rawUri ->
+                    if (rawUri.isBlank()) return@mapIndexedNotNull null
+                    val mime = mimes.getOrNull(idx)?.takeIf { it.isNotBlank() }
+                    IncomingUploadRequest(uri = Uri.parse(rawUri), mimeType = mime)
+                }.distinctBy { it.uri }
         }
     }
 }

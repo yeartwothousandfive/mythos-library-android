@@ -1,5 +1,8 @@
 package com.mythos.library.feature.reader
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -137,16 +140,35 @@ fun ReaderScreen(
         }
     }
 
+    val activity = remember(context) { context.findActivity() }
+    val currentOnClose by rememberUpdatedState(onClose)
+    val closeReader: () -> Unit =
+        remember(viewModel) {
+            {
+                viewModel.closeReader()
+                currentOnClose()
+            }
+        }
+
+    var lastOpenedKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val sessionKey = "$bookId:$fileId:${initialTargetPositionJson.orEmpty()}"
     LaunchedEffect(bookId, fileId, initialTargetPositionJson) {
-        showAudiobookOverlay = false
-        showManageVoices = false
-        showTocSheet = false
+        if (lastOpenedKey != null && lastOpenedKey != sessionKey) {
+            showAudiobookOverlay = false
+            showManageVoices = false
+            showTocSheet = false
+        }
+        lastOpenedKey = sessionKey
         viewModel.load(bookId, fileId, initialTargetPositionJson)
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            viewModel.onReaderDisposed()
+            if (activity?.isChangingConfigurations == true) {
+                viewModel.onReaderDisposed()
+            } else {
+                viewModel.closeReader()
+            }
         }
     }
 
@@ -157,10 +179,12 @@ fun ReaderScreen(
         }
     }
 
-    BackHandler(enabled = showManageVoices || showAudiobookOverlay) {
+    val isAudiobookOverlayVisible = showAudiobookOverlay && narratorState.isActive
+    BackHandler {
         when {
             showManageVoices -> showManageVoices = false
-            showAudiobookOverlay -> showAudiobookOverlay = false
+            isAudiobookOverlayVisible -> showAudiobookOverlay = false
+            else -> closeReader()
         }
     }
 
@@ -272,7 +296,7 @@ fun ReaderScreen(
                 ) {
                     Text(text = state.error!!, style = MaterialTheme.typography.bodyLarge)
                     Spacer(modifier = Modifier.height(16.dp))
-                    Button(onClick = onClose) { Text("Back") }
+                    Button(onClick = closeReader) { Text("Back") }
                 }
             }
             state.file != null && state.localFile != null -> {
@@ -418,7 +442,7 @@ fun ReaderScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     ReaderTopSquareButton(
-                        onClick = onClose,
+                        onClick = closeReader,
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -1028,3 +1052,10 @@ private fun ReaderBottomActionItem(
         modifier = modifier,
     )
 }
+
+private tailrec fun Context.findActivity(): Activity? =
+    when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
+    }

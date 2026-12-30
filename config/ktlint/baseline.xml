@@ -1,9 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <baseline version="1.0">
-    <file name="src/main/java/com/mythos/library/MainActivity.kt">
-        <error line="36" column="1" source="standard:no-empty-first-line-in-class-body" />
-        <error line="87" column="30" source="standard:chain-method-continuation" />
-    </file>
     <file name="src/main/java/com/mythos/library/MythosApp.kt">
         <error line="25" column="19" source="standard:class-signature" />
         <error line="25" column="34" source="standard:class-signature" />
@@ -545,22 +541,6 @@
         <error line="106" column="19" source="standard:multiline-expression-wrapping" />
         <error line="113" column="18" source="standard:multiline-expression-wrapping" />
     </file>
-    <file name="src/main/java/com/mythos/library/feature/auth/AuthViewModel.kt">
-        <error line="39" column="20" source="standard:annotation" />
-        <error line="39" column="28" source="standard:annotation" />
-        <error line="45" column="1" source="standard:no-empty-first-line-in-class-body" />
-        <error line="79" column="29" source="standard:function-literal" />
-        <error line="79" column="33" source="standard:chain-method-continuation" />
-        <error line="79" column="39" source="standard:argument-list-wrapping" />
-        <error line="79" column="121" source="standard:max-line-length" />
-        <error line="79" column="129" source="standard:argument-list-wrapping" />
-        <error line="79" column="131" source="standard:function-literal" />
-        <error line="107" column="121" source="standard:max-line-length" />
-        <error line="140" column="25" source="standard:multiline-expression-wrapping" />
-        <error line="155" column="28" source="standard:multiline-expression-wrapping" />
-        <error line="174" column="34" source="standard:multiline-expression-wrapping" />
-        <error line="177" column="35" source="standard:multiline-expression-wrapping" />
-    </file>
     <file name="src/main/java/com/mythos/library/feature/reader/EpubMobiReader.kt">
         <error line="133" column="28" source="standard:function-signature" />
         <error line="133" column="50" source="standard:function-signature" />
@@ -788,74 +768,66 @@
     </file>
     <file name="src/main/java/com/mythos/library/feature/reader/ReaderViewModel.kt">
         <error line="3" column="1" source="standard:import-ordering" />
-        <error line="93" column="17" source="standard:multiline-expression-wrapping" />
-        <error line="100" column="17" source="standard:multiline-expression-wrapping" />
-        <error line="107" column="17" source="standard:multiline-expression-wrapping" />
-        <error line="117" column="22" source="standard:annotation" />
-        <error line="117" column="30" source="standard:annotation" />
-        <error line="129" column="1" source="standard:no-empty-first-line-in-class-body" />
-        <error line="133" column="40" source="standard:multiline-expression-wrapping" />
-        <error line="148" column="64" source="standard:multiline-expression-wrapping" />
-        <error line="168" column="14" source="standard:function-signature" />
-        <error line="168" column="28" source="standard:function-signature" />
-        <error line="168" column="42" source="standard:function-signature" />
-        <error line="168" column="83" source="standard:function-signature" />
-        <error line="193" column="46" source="standard:function-literal" />
-        <error line="193" column="94" source="standard:function-literal" />
-        <error line="193" column="101" source="standard:function-literal" />
-        <error line="193" column="108" source="standard:argument-list-wrapping" />
-        <error line="193" column="120" source="standard:argument-list-wrapping" />
-        <error line="193" column="121" source="standard:max-line-length" />
-        <error line="193" column="122" source="standard:function-literal" />
-        <error line="234" column="30" source="standard:multiline-expression-wrapping" />
-        <error line="254" column="27" source="standard:function-signature" />
-        <error line="254" column="49" source="standard:function-signature" />
-        <error line="254" column="66" source="standard:function-signature" />
-        <error line="254" column="79" source="standard:function-signature" />
-        <error line="279" column="24" source="standard:function-signature" />
-        <error line="279" column="41" source="standard:function-signature" />
-        <error line="279" column="58" source="standard:function-signature" />
-        <error line="279" column="86" source="standard:function-signature" />
-        <error line="379" column="25" source="standard:multiline-expression-wrapping" />
-        <error line="406" column="27" source="standard:function-signature" />
-        <error line="406" column="44" source="standard:function-signature" />
-        <error line="406" column="61" source="standard:function-signature" />
-        <error line="428" column="24" source="standard:multiline-expression-wrapping" />
-        <error line="444" column="24" source="standard:multiline-expression-wrapping" />
-        <error line="490" column="28" source="standard:multiline-expression-wrapping" />
-        <error line="494" column="33" source="standard:function-literal" />
-        <error line="494" column="37" source="standard:chain-method-continuation" />
-        <error line="494" column="43" source="standard:argument-list-wrapping" />
-        <error line="494" column="121" source="standard:argument-list-wrapping" />
-        <error line="494" column="121" source="standard:max-line-length" />
-        <error line="494" column="123" source="standard:function-literal" />
-        <error line="507" column="33" source="standard:function-signature" />
-        <error line="507" column="49" source="standard:function-signature" />
-        <error line="507" column="67" source="standard:function-signature" />
-        <error line="507" column="82" source="standard:function-signature" />
-        <error line="510" column="23" source="standard:multiline-expression-wrapping" />
-        <error line="569" column="17" source="standard:chain-method-continuation" />
-        <error line="607" column="24" source="standard:function-signature" />
-        <error line="607" column="52" source="standard:function-signature" />
-        <error line="607" column="67" source="standard:function-signature" />
-        <error line="607" column="90" source="standard:function-signature" />
-        <error line="639" column="28" source="standard:multiline-expression-wrapping" />
-        <error line="685" column="20" source="standard:function-signature" />
-        <error line="685" column="36" source="standard:function-signature" />
-        <error line="685" column="50" source="standard:function-signature" />
-        <error line="685" column="73" source="standard:function-signature" />
-        <error line="745" column="30" source="standard:multiline-expression-wrapping" />
-        <error line="756" column="22" source="standard:multiline-expression-wrapping" />
-        <error line="756" column="94" source="standard:chain-method-continuation" />
-        <error line="762" column="34" source="standard:multiline-expression-wrapping" />
-        <error line="789" column="23" source="standard:multiline-expression-wrapping" />
-        <error line="799" column="24" source="standard:multiline-expression-wrapping" />
-        <error line="833" column="36" source="standard:multiline-expression-wrapping" />
-        <error line="857" column="23" source="standard:chain-method-continuation" />
-        <error line="857" column="26" source="standard:argument-list-wrapping" />
-        <error line="857" column="36" source="standard:argument-list-wrapping" />
-        <error line="857" column="121" source="standard:max-line-length" />
-        <error line="857" column="123" source="standard:argument-list-wrapping" />
+        <error line="99" column="17" source="standard:multiline-expression-wrapping" />
+        <error line="106" column="17" source="standard:multiline-expression-wrapping" />
+        <error line="113" column="17" source="standard:multiline-expression-wrapping" />
+        <error line="123" column="22" source="standard:annotation" />
+        <error line="123" column="30" source="standard:annotation" />
+        <error line="135" column="1" source="standard:no-empty-first-line-in-class-body" />
+        <error line="139" column="40" source="standard:multiline-expression-wrapping" />
+        <error line="154" column="64" source="standard:multiline-expression-wrapping" />
+        <error line="207" column="14" source="standard:function-signature" />
+        <error line="207" column="28" source="standard:function-signature" />
+        <error line="207" column="42" source="standard:function-signature" />
+        <error line="207" column="83" source="standard:function-signature" />
+        <error line="320" column="27" source="standard:function-signature" />
+        <error line="320" column="49" source="standard:function-signature" />
+        <error line="320" column="66" source="standard:function-signature" />
+        <error line="320" column="79" source="standard:function-signature" />
+        <error line="345" column="24" source="standard:function-signature" />
+        <error line="345" column="41" source="standard:function-signature" />
+        <error line="345" column="58" source="standard:function-signature" />
+        <error line="345" column="86" source="standard:function-signature" />
+        <error line="445" column="25" source="standard:multiline-expression-wrapping" />
+        <error line="479" column="27" source="standard:function-signature" />
+        <error line="479" column="44" source="standard:function-signature" />
+        <error line="479" column="61" source="standard:function-signature" />
+        <error line="501" column="24" source="standard:multiline-expression-wrapping" />
+        <error line="517" column="24" source="standard:multiline-expression-wrapping" />
+        <error line="563" column="28" source="standard:multiline-expression-wrapping" />
+        <error line="567" column="33" source="standard:function-literal" />
+        <error line="567" column="37" source="standard:chain-method-continuation" />
+        <error line="567" column="43" source="standard:argument-list-wrapping" />
+        <error line="567" column="121" source="standard:argument-list-wrapping" />
+        <error line="567" column="121" source="standard:max-line-length" />
+        <error line="567" column="123" source="standard:function-literal" />
+        <error line="580" column="33" source="standard:function-signature" />
+        <error line="580" column="49" source="standard:function-signature" />
+        <error line="580" column="67" source="standard:function-signature" />
+        <error line="580" column="82" source="standard:function-signature" />
+        <error line="583" column="23" source="standard:multiline-expression-wrapping" />
+        <error line="642" column="17" source="standard:chain-method-continuation" />
+        <error line="680" column="24" source="standard:function-signature" />
+        <error line="680" column="52" source="standard:function-signature" />
+        <error line="680" column="67" source="standard:function-signature" />
+        <error line="680" column="90" source="standard:function-signature" />
+        <error line="712" column="28" source="standard:multiline-expression-wrapping" />
+        <error line="758" column="20" source="standard:function-signature" />
+        <error line="758" column="36" source="standard:function-signature" />
+        <error line="758" column="50" source="standard:function-signature" />
+        <error line="758" column="73" source="standard:function-signature" />
+        <error line="818" column="30" source="standard:multiline-expression-wrapping" />
+        <error line="829" column="22" source="standard:multiline-expression-wrapping" />
+        <error line="829" column="94" source="standard:chain-method-continuation" />
+        <error line="835" column="34" source="standard:multiline-expression-wrapping" />
+        <error line="862" column="23" source="standard:multiline-expression-wrapping" />
+        <error line="872" column="24" source="standard:multiline-expression-wrapping" />
+        <error line="906" column="36" source="standard:multiline-expression-wrapping" />
+        <error line="930" column="23" source="standard:chain-method-continuation" />
+        <error line="930" column="26" source="standard:argument-list-wrapping" />
+        <error line="930" column="36" source="standard:argument-list-wrapping" />
+        <error line="930" column="121" source="standard:max-line-length" />
+        <error line="930" column="123" source="standard:argument-list-wrapping" />
     </file>
     <file name="src/main/java/com/mythos/library/feature/reader/engine/BookLocations.kt">
         <error line="14" column="1" source="standard:no-empty-first-line-in-class-body" />
@@ -1355,83 +1327,67 @@
         <error line="144" column="116" source="standard:function-signature" />
     </file>
     <file name="src/main/java/com/mythos/library/feature/reader/tts/NarratorController.kt">
-        <error line="44" column="27" source="standard:class-signature" />
-        <error line="44" column="51" source="standard:class-signature" />
-        <error line="45" column="5" source="standard:blank-line-before-declaration" />
-        <error line="45" column="26" source="standard:class-signature" />
-        <error line="45" column="56" source="standard:class-signature" />
-        <error line="45" column="73" source="standard:class-signature" />
-        <error line="102" column="33" source="standard:multiline-expression-wrapping" />
-        <error line="103" column="32" source="standard:function-signature" />
-        <error line="103" column="47" source="standard:function-signature" />
-        <error line="103" column="62" source="standard:function-signature" />
-        <error line="110" column="38" source="standard:multiline-expression-wrapping" />
-        <error line="114" column="60" source="standard:trailing-comma-on-declaration-site" />
-        <error line="123" column="20" source="standard:multiline-expression-wrapping" />
-        <error line="145" column="23" source="standard:function-signature" />
-        <error line="145" column="49" source="standard:function-signature" />
-        <error line="145" column="77" source="standard:function-signature" />
-        <error line="156" column="33" source="standard:multiline-expression-wrapping" />
-        <error line="187" column="35" source="standard:multiline-expression-wrapping" />
-        <error line="273" column="23" source="standard:function-signature" />
-        <error line="273" column="42" source="standard:function-signature" />
-        <error line="273" column="84" source="standard:function-signature" />
-        <error line="295" column="25" source="standard:multiline-expression-wrapping" />
-        <error line="308" column="25" source="standard:multiline-expression-wrapping" />
-        <error line="320" column="24" source="standard:multiline-expression-wrapping" />
-        <error line="330" column="24" source="standard:multiline-expression-wrapping" />
-        <error line="336" column="23" source="standard:function-signature" />
-        <error line="336" column="42" source="standard:function-signature" />
-        <error line="336" column="64" source="standard:function-signature" />
-        <error line="340" column="35" source="standard:multiline-expression-wrapping" />
-        <error line="344" column="31" source="standard:multiline-expression-wrapping" />
-        <error line="349" column="28" source="standard:multiline-expression-wrapping" />
-        <error line="381" column="29" source="standard:multiline-expression-wrapping" />
-        <error line="416" column="29" source="standard:multiline-expression-wrapping" />
-        <error line="457" column="41" source="standard:function-signature" />
-        <error line="457" column="60" source="standard:function-signature" />
-        <error line="457" column="77" source="standard:function-signature" />
-        <error line="464" column="36" source="standard:function-signature" />
-        <error line="464" column="63" source="standard:function-signature" />
-        <error line="464" column="87" source="standard:function-signature" />
-        <error line="464" column="104" source="standard:function-signature" />
-        <error line="467" column="22" source="standard:multiline-expression-wrapping" />
-        <error line="491" column="35" source="standard:function-signature" />
-        <error line="491" column="54" source="standard:function-signature" />
-        <error line="491" column="71" source="standard:function-signature" />
-        <error line="501" column="36" source="standard:function-signature" />
-        <error line="501" column="60" source="standard:function-signature" />
-        <error line="501" column="82" source="standard:function-signature" />
-        <error line="503" column="23" source="standard:multiline-expression-wrapping" />
-        <error line="514" column="38" source="standard:multiline-expression-wrapping" />
-        <error line="539" column="34" source="standard:multiline-expression-wrapping" />
-        <error line="622" column="42" source="standard:multiline-expression-wrapping" />
-        <error line="667" column="37" source="standard:multiline-expression-wrapping" />
-        <error line="699" column="27" source="standard:multiline-expression-wrapping" />
-        <error line="702" column="37" source="standard:multiline-expression-wrapping" />
-        <error line="724" column="39" source="standard:multiline-expression-wrapping" />
-        <error line="732" column="38" source="standard:multiline-expression-wrapping" />
-        <error line="794" column="21" source="standard:multiline-expression-wrapping" />
-        <error line="794" column="21" source="standard:function-signature" />
-        <error line="804" column="23" source="standard:multiline-expression-wrapping" />
-        <error line="837" column="25" source="standard:multiline-expression-wrapping" />
-        <error line="841" column="28" source="standard:multiline-expression-wrapping" />
-        <error line="846" column="34" source="standard:multiline-expression-wrapping" />
-        <error line="863" column="25" source="standard:blank-line-before-declaration" />
-        <error line="872" column="46" source="standard:function-signature" />
-        <error line="872" column="68" source="standard:function-signature" />
-        <error line="872" column="82" source="standard:function-signature" />
-        <error line="932" column="37" source="standard:function-signature" />
-        <error line="932" column="63" source="standard:function-signature" />
-        <error line="932" column="82" source="standard:function-signature" />
-        <error line="956" column="15" source="standard:multiline-expression-wrapping" />
-        <error line="956" column="15" source="standard:function-signature" />
-        <error line="958" column="21" source="standard:multiline-expression-wrapping" />
-        <error line="970" column="41" source="standard:function-signature" />
-        <error line="970" column="69" source="standard:function-signature" />
-        <error line="970" column="86" source="standard:function-signature" />
-        <error line="997" column="19" source="standard:multiline-expression-wrapping" />
-        <error line="997" column="52" source="standard:chain-method-continuation" />
+        <error line="46" column="27" source="standard:class-signature" />
+        <error line="46" column="51" source="standard:class-signature" />
+        <error line="47" column="5" source="standard:blank-line-before-declaration" />
+        <error line="47" column="26" source="standard:class-signature" />
+        <error line="47" column="56" source="standard:class-signature" />
+        <error line="47" column="73" source="standard:class-signature" />
+        <error line="163" column="33" source="standard:multiline-expression-wrapping" />
+        <error line="164" column="32" source="standard:function-signature" />
+        <error line="164" column="47" source="standard:function-signature" />
+        <error line="164" column="62" source="standard:function-signature" />
+        <error line="171" column="38" source="standard:multiline-expression-wrapping" />
+        <error line="175" column="60" source="standard:trailing-comma-on-declaration-site" />
+        <error line="184" column="20" source="standard:multiline-expression-wrapping" />
+        <error line="213" column="23" source="standard:function-signature" />
+        <error line="213" column="49" source="standard:function-signature" />
+        <error line="213" column="77" source="standard:function-signature" />
+        <error line="355" column="23" source="standard:function-signature" />
+        <error line="355" column="42" source="standard:function-signature" />
+        <error line="355" column="84" source="standard:function-signature" />
+        <error line="377" column="25" source="standard:multiline-expression-wrapping" />
+        <error line="390" column="25" source="standard:multiline-expression-wrapping" />
+        <error line="426" column="23" source="standard:function-signature" />
+        <error line="426" column="42" source="standard:function-signature" />
+        <error line="426" column="64" source="standard:function-signature" />
+        <error line="478" column="29" source="standard:multiline-expression-wrapping" />
+        <error line="514" column="29" source="standard:multiline-expression-wrapping" />
+        <error line="566" column="36" source="standard:function-signature" />
+        <error line="566" column="63" source="standard:function-signature" />
+        <error line="566" column="87" source="standard:function-signature" />
+        <error line="566" column="104" source="standard:function-signature" />
+        <error line="569" column="22" source="standard:multiline-expression-wrapping" />
+        <error line="593" column="35" source="standard:function-signature" />
+        <error line="593" column="54" source="standard:function-signature" />
+        <error line="593" column="71" source="standard:function-signature" />
+        <error line="603" column="36" source="standard:function-signature" />
+        <error line="603" column="60" source="standard:function-signature" />
+        <error line="603" column="82" source="standard:function-signature" />
+        <error line="605" column="23" source="standard:multiline-expression-wrapping" />
+        <error line="616" column="38" source="standard:multiline-expression-wrapping" />
+        <error line="641" column="34" source="standard:multiline-expression-wrapping" />
+        <error line="724" column="42" source="standard:multiline-expression-wrapping" />
+        <error line="835" column="39" source="standard:multiline-expression-wrapping" />
+        <error line="843" column="38" source="standard:multiline-expression-wrapping" />
+        <error line="960" column="25" source="standard:multiline-expression-wrapping" />
+        <error line="964" column="28" source="standard:multiline-expression-wrapping" />
+        <error line="969" column="34" source="standard:multiline-expression-wrapping" />
+        <error line="986" column="25" source="standard:blank-line-before-declaration" />
+        <error line="995" column="46" source="standard:function-signature" />
+        <error line="995" column="68" source="standard:function-signature" />
+        <error line="995" column="82" source="standard:function-signature" />
+        <error line="1063" column="37" source="standard:function-signature" />
+        <error line="1063" column="63" source="standard:function-signature" />
+        <error line="1063" column="82" source="standard:function-signature" />
+        <error line="1087" column="15" source="standard:multiline-expression-wrapping" />
+        <error line="1087" column="15" source="standard:function-signature" />
+        <error line="1089" column="21" source="standard:multiline-expression-wrapping" />
+        <error line="1101" column="41" source="standard:function-signature" />
+        <error line="1101" column="69" source="standard:function-signature" />
+        <error line="1101" column="86" source="standard:function-signature" />
+        <error line="1134" column="19" source="standard:multiline-expression-wrapping" />
+        <error line="1134" column="52" source="standard:chain-method-continuation" />
     </file>
     <file name="src/main/java/com/mythos/library/feature/reader/tts/NarratorModels.kt">
         <error line="3" column="25" source="standard:class-signature" />
@@ -1479,28 +1435,6 @@
         <error line="263" column="42" source="standard:function-signature" />
         <error line="263" column="54" source="standard:function-signature" />
         <error line="263" column="62" source="standard:function-signature" />
-    </file>
-    <file name="src/main/java/com/mythos/library/feature/reader/tts/TtsAudioSupport.kt">
-        <error line="22" column="1" source="standard:no-empty-first-line-in-class-body" />
-        <error line="34" column="21" source="standard:multiline-expression-wrapping" />
-        <error line="35" column="24" source="standard:multiline-expression-wrapping" />
-        <error line="49" column="24" source="standard:chain-method-continuation" />
-        <error line="54" column="34" source="standard:function-signature" />
-        <error line="54" column="51" source="standard:function-signature" />
-        <error line="54" column="70" source="standard:function-signature" />
-        <error line="56" column="22" source="standard:multiline-expression-wrapping" />
-        <error line="56" column="32" source="standard:chain-method-continuation" />
-        <error line="62" column="26" source="standard:chain-method-continuation" />
-        <error line="65" column="28" source="standard:chain-method-continuation" />
-        <error line="71" column="13" source="standard:chain-method-continuation" />
-        <error line="91" column="26" source="standard:function-signature" />
-        <error line="91" column="48" source="standard:function-signature" />
-        <error line="91" column="66" source="standard:function-signature" />
-        <error line="132" column="27" source="standard:multiline-expression-wrapping" />
-        <error line="144" column="34" source="standard:multiline-expression-wrapping" />
-        <error line="145" column="36" source="standard:if-else-bracing" />
-        <error line="145" column="36" source="standard:if-else-wrapping" />
-        <error line="145" column="36" source="standard:multiline-if-else" />
     </file>
     <file name="src/main/java/com/mythos/library/feature/reader/tts/VoiceArchiveExtractor.kt">
         <error line="24" column="1" source="standard:no-empty-first-line-in-class-body" />

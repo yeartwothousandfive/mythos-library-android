@@ -12,6 +12,7 @@ import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.IOException
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 
 /**
@@ -19,7 +20,6 @@ import kotlin.math.abs
  * [VoiceModelRepository] (voice samples/discovery) and [NarratorController] (audiobook playback).
  */
 internal object TtsAudioSupport {
-
     const val MIN_SPEED = 0.5f
     const val MAX_SPEED = 2.5f
     const val MIN_PITCH = 0.75f
@@ -31,44 +31,53 @@ internal object TtsAudioSupport {
 
     fun buildPiperTtsConfig(installed: VoiceInstallState.Installed): OfflineTtsConfig =
         OfflineTtsConfig(
-            model = OfflineTtsModelConfig(
-                vits = OfflineTtsVitsModelConfig(
-                    model = installed.modelPath,
-                    tokens = installed.tokensPath,
-                    dataDir = installed.dataDirPath,
+            model =
+                OfflineTtsModelConfig(
+                    vits =
+                        OfflineTtsVitsModelConfig(
+                            model = installed.modelPath,
+                            tokens = installed.tokensPath,
+                            dataDir = installed.dataDirPath,
+                        ),
+                    numThreads = 2,
+                    debug = false,
+                    provider = "cpu",
                 ),
-                numThreads = 2,
-                debug = false,
-                provider = "cpu",
-            ),
             maxNumSentences = 1,
             silenceScale = 0.2f,
         )
 
     fun speechAudioAttributes(): AudioAttributes =
-        AudioAttributes.Builder()
+        AudioAttributes
+            .Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
-    fun createFloatPcmAudioTrack(sampleRate: Int, pitch: Float = 1.0f): AudioTrack {
+    fun createFloatPcmAudioTrack(
+        sampleRate: Int,
+        pitch: Float = 1.0f,
+    ): AudioTrack {
         val safeRate = sampleRate.coerceAtLeast(8000)
-        val minBuf = AudioTrack.getMinBufferSize(
-            safeRate,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_FLOAT,
-        ).coerceAtLeast(4096)
+        val minBuf =
+            AudioTrack
+                .getMinBufferSize(
+                    safeRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_FLOAT,
+                ).coerceAtLeast(4096)
 
-        return AudioTrack.Builder()
+        return AudioTrack
+            .Builder()
             .setAudioAttributes(speechAudioAttributes())
             .setAudioFormat(
-                AudioFormat.Builder()
+                AudioFormat
+                    .Builder()
                     .setSampleRate(safeRate)
                     .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build(),
-            )
-            .setBufferSizeInBytes(minBuf)
+            ).setBufferSizeInBytes(minBuf)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
             .also { track ->
@@ -88,7 +97,10 @@ internal object TtsAudioSupport {
         runCatching { track.release() }
     }
 
-    fun applySystemVoice(engine: TextToSpeech, voiceName: String?) {
+    fun applySystemVoice(
+        engine: TextToSpeech,
+        voiceName: String?,
+    ) {
         if (voiceName.isNullOrBlank()) return
         val matched = runCatching { engine.voices }.getOrNull()?.firstOrNull { it.name == voiceName }
         if (matched != null) {
@@ -101,7 +113,10 @@ internal object TtsAudioSupport {
      * [TextToSpeech.OnInitListener] callbacks without leaking an un-shutdown engine on failure
      * or coroutine cancellation.
      */
-    suspend fun initSystemTextToSpeech(context: Context): TextToSpeech =
+    suspend fun initSystemTextToSpeech(
+        context: Context,
+        createEngine: (Context, TextToSpeech.OnInitListener) -> TextToSpeech = ::TextToSpeech,
+    ): TextToSpeech =
         suspendCancellableCoroutine { cont ->
             val lock = Any()
             var engine: TextToSpeech? = null
@@ -124,29 +139,35 @@ internal object TtsAudioSupport {
                 } else {
                     runCatching { targetEngine.shutdown() }
                     if (cont.isActive) {
-                        cont.cancel(IOException("Android Text-to-Speech engine unavailable on this device"))
+                        cont.resumeWithException(
+                            IOException("Android Text-to-Speech engine unavailable on this device"),
+                        )
                     }
                 }
             }
 
-            val created = TextToSpeech(context) { status ->
-                synchronized(lock) {
-                    initStatus = status
+            val created =
+                createEngine(context) { status ->
+                    synchronized(lock) {
+                        initStatus = status
+                    }
+                    tryComplete()
                 }
-                tryComplete()
-            }
             synchronized(lock) {
                 engine = created
             }
             tryComplete()
 
             cont.invokeOnCancellation {
-                val toShutdown = synchronized(lock) {
-                    if (completed) null else {
-                        completed = true
-                        engine
+                val toShutdown =
+                    synchronized(lock) {
+                        if (completed) {
+                            null
+                        } else {
+                            completed = true
+                            engine
+                        }
                     }
-                }
                 runCatching { toShutdown?.shutdown() }
             }
         }

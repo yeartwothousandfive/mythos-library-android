@@ -58,6 +58,12 @@ enum class ReaderTheme(
     AMOLED("AMOLED", 0xFF000000, 0xFFE5D5B8),
 }
 
+private data class ReaderSessionKey(
+    val bookId: Long,
+    val fileId: Long,
+    val initialTargetPositionJson: String?,
+)
+
 data class ReaderUiState(
     val isLoading: Boolean = true,
     val error: String? = null,
@@ -150,24 +156,76 @@ class ReaderViewModel @Inject constructor(
         onWorkStarted = { syncManager.acquireProgressSaveToken() },
         persist = ::persistProgress,
     )
-    private var annotationsJob: Job? = null
+    private var loadJob: Job? = null
+    private var loadGeneration: Long = 0L
+    private var activeSessionKey: ReaderSessionKey? = null
+    private var attachedNarratorFileId: Long? = null
     private var loadedBookContent: BookContent? = null
     private var currentLocator: Locator? = null
     private var currentTxtParagraphIndex: Int = 0
 
+    internal fun hasLoadedBookContent(): Boolean = loadedBookContent != null
+
     override fun onCleared() {
+        flushProgressNow()
+        loadJob?.cancel()
+        loadJob = null
+        activeSessionKey = null
+        attachedNarratorFileId = null
+        loadedBookContent = null
         narrator.release()
         super.onCleared()
     }
 
     fun onReaderDisposed() {
         flushProgressNow()
-        narrator.stopAndClose()
+    }
+
+    fun closeReader() {
+        flushProgressNow()
+        loadJob?.cancel()
+        loadJob = null
+        loadGeneration += 1
+        activeSessionKey = null
+        attachedNarratorFileId = null
+        narrator.detachBook()
+        loadedBookContent = null
+        currentLocator = null
+        currentTxtParagraphIndex = 0
+        _uiState.update {
+            ReaderUiState(
+                isLoading = true,
+                serverUrl = it.serverUrl,
+                theme = it.theme,
+                fontSizeSp = it.fontSizeSp,
+                continuousScroll = it.continuousScroll,
+                comicRtl = it.comicRtl,
+            )
+        }
     }
 
     fun load(bookId: Long, fileId: Long, initialTargetPositionJson: String? = null) {
+        val requestedKey = ReaderSessionKey(bookId, fileId, initialTargetPositionJson)
+        val current = _uiState.value
+        val isSameSession =
+            activeSessionKey == requestedKey &&
+                current.error == null &&
+                (loadJob?.isActive == true || (current.book?.id == bookId && current.file?.id == fileId))
+        if (isSameSession) {
+            // Preserve live narration and session state across config changes while reopening
+            // recreated reader views at the latest position.
+            val latestPos = current.currentPositionJson?.takeIf { it.isNotBlank() }
+            if (latestPos != null && latestPos != current.initialPositionJson) {
+                _uiState.update { it.copy(initialPositionJson = latestPos) }
+            }
+            return
+        }
+
         progressCoordinator.cancelPendingDebounce()
-        annotationsJob?.cancel()
+        loadJob?.cancel()
+        val generation = ++loadGeneration
+        activeSessionKey = requestedKey
+        attachedNarratorFileId = null
         narrator.detachBook()
         loadedBookContent = null
         currentLocator = null
@@ -186,69 +244,77 @@ class ReaderViewModel @Inject constructor(
                 comicRtl = it.comicRtl,
             )
         }
-        viewModelScope.launch {
-            val book = dao.observeBook(bookId).first()
-            val file = dao.getFileById(fileId)
-            val download = dao.getDownloadByFileId(fileId)
-            val localFile = download?.takeIf { it.status == TransferManager.STATUS_COMPLETED }?.let { File(it.localPath) }
+        loadJob =
+            viewModelScope.launch {
+                val book = dao.observeBook(bookId).first()
+                val file = dao.getFileById(fileId)
+                val download = dao.getDownloadByFileId(fileId)
+                val localFile =
+                    download
+                        ?.takeIf { it.status == TransferManager.STATUS_COMPLETED }
+                        ?.let { File(it.localPath) }
+                if (loadGeneration != generation) return@launch
 
-            if (book == null || file == null || localFile == null || !localFile.exists()) {
-                logger.w("Reader", "Cannot open reader for bookId=$bookId fileId=$fileId: local file missing")
+                if (book == null || file == null || localFile == null || !localFile.exists()) {
+                    logger.w("Reader", "Cannot open reader for bookId=$bookId fileId=$fileId: local file missing")
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            error = "Download this file first before opening the built-in reader.",
+                        )
+                    }
+                    return@launch
+                }
+                logger.i("Reader", "Opened bookId=$bookId fileId=$fileId (${file.format.uppercase()})")
+
+                val savedProgress = dao.getProgressForBookFormat(bookId, file.format)
+                val savedBaseUpdatedAt = savedProgress?.updatedAt?.takeIf { it.isNotBlank() }
+                val startPosJson = initialTargetPositionJson?.takeIf { it.isNotBlank() } ?: savedProgress?.positionJson
+                val initialAnnotations = dao.observeAnnotationsForBook(bookId).first()
+                if (loadGeneration != generation) return@launch
+
+                if (savedProgress != null && savedBaseUpdatedAt != null && initialTargetPositionJson.isNullOrBlank()) {
+                    progressCoordinator.markSynced(bookId, fileId, savedProgress.positionJson)
+                }
+                val (bms, hls, nts) = partitionAnnotationsForFormat(initialAnnotations, file.format)
+
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        error = "Download this file first before opening the built-in reader.",
+                        book = book,
+                        file = file,
+                        localFile = localFile,
+                        initialPositionJson = startPosJson,
+                        currentPositionJson = startPosJson,
+                        currentPercent = savedProgress?.progressPercent ?: 0.0,
+                        currentLabel = savedProgress?.locationLabel.orEmpty(),
+                        baseUpdatedAt = savedBaseUpdatedAt,
+                        bookmarks = bms,
+                        highlights = hls,
+                        notes = nts,
                     )
                 }
-                return@launch
-            }
-            logger.i("Reader", "Opened bookId=$bookId fileId=$fileId (${file.format.uppercase()})")
 
-            val savedProgress = dao.getProgressForBookFormat(bookId, file.format)
-            val savedBaseUpdatedAt = savedProgress?.updatedAt?.takeIf { it.isNotBlank() }
-            val startPosJson = initialTargetPositionJson?.takeIf { it.isNotBlank() } ?: savedProgress?.positionJson
-            if (savedProgress != null && savedBaseUpdatedAt != null && initialTargetPositionJson.isNullOrBlank()) {
-                progressCoordinator.markSynced(bookId, fileId, savedProgress.positionJson)
-            }
-            val initialAnnotations = dao.observeAnnotationsForBook(bookId).first()
-            val (bms, hls, nts) = partitionAnnotationsForFormat(initialAnnotations, file.format)
-
-            _uiState.update {
-                it.copy(
-                    isLoading = false,
-                    book = book,
-                    file = file,
-                    localFile = localFile,
-                    initialPositionJson = startPosJson,
-                    currentPositionJson = startPosJson,
-                    currentPercent = savedProgress?.progressPercent ?: 0.0,
-                    currentLabel = savedProgress?.locationLabel.orEmpty(),
-                    baseUpdatedAt = savedBaseUpdatedAt,
-                    bookmarks = bms,
-                    highlights = hls,
-                    notes = nts,
-                )
-            }
-
-            // Live-observe Room annotations for this book so edits and syncs reflect immediately.
-            annotationsJob = viewModelScope.launch {
-                dao.observeAnnotationsForBook(bookId).collect { list ->
-                    val (liveBms, liveHls, liveNts) = partitionAnnotationsForFormat(list, file.format)
-                    _uiState.update {
-                        it.copy(
-                            bookmarks = liveBms,
-                            highlights = liveHls,
-                            notes = liveNts,
-                        )
+                // Live-observe Room annotations for this book so edits and syncs reflect immediately.
+                launch {
+                    dao.observeAnnotationsForBook(bookId).collect { list ->
+                        if (loadGeneration != generation) return@collect
+                        val (liveBms, liveHls, liveNts) = partitionAnnotationsForFormat(list, file.format)
+                        _uiState.update {
+                            it.copy(
+                                bookmarks = liveBms,
+                                highlights = liveHls,
+                                notes = liveNts,
+                            )
+                        }
                     }
                 }
-            }
 
-            // Refresh book annotations from server in the background when online.
-            viewModelScope.launch {
-                annotationRepository.refreshBookAnnotations(bookId)
+                // Refresh book annotations from server in the background when online.
+                launch {
+                    annotationRepository.refreshBookAnnotations(bookId)
+                }
             }
-        }
     }
 
     fun onPositionChanged(positionJson: String, percent: Double, label: String) {
@@ -379,7 +445,10 @@ class ReaderViewModel @Inject constructor(
         val activeIdx = currentLocator?.let { loc ->
             ReaderTocBuilder.activeItemIndex(tocItems, loc, content)
         } ?: if (tocItems.isNotEmpty()) 0 else -1
-        narrator.attachBook(NarratorBookSource.Reflowable(content))
+        val currentFileId = _uiState.value.file?.id
+        val preserveSession = currentFileId != null && attachedNarratorFileId == currentFileId
+        attachedNarratorFileId = currentFileId
+        narrator.attachBook(NarratorBookSource.Reflowable(content), preserveSession = preserveSession)
         _uiState.update {
             it.copy(
                 chapters = tocItems,
@@ -398,8 +467,12 @@ class ReaderViewModel @Inject constructor(
     }
 
     fun onTxtBookLoaded(paragraphs: List<String>) {
-        val title = _uiState.value.book?.title ?: "Text Book"
-        narrator.attachBook(NarratorBookSource.PlainText(paragraphs, title))
+        val state = _uiState.value
+        val title = state.book?.title ?: "Text Book"
+        val currentFileId = state.file?.id
+        val preserveSession = currentFileId != null && attachedNarratorFileId == currentFileId
+        attachedNarratorFileId = currentFileId
+        narrator.attachBook(NarratorBookSource.PlainText(paragraphs, title), preserveSession = preserveSession)
         _uiState.update { it.copy(totalPages = paragraphs.size) }
     }
 

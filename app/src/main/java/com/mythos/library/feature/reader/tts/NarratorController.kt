@@ -11,7 +11,6 @@ import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.ContextCompat
-import com.k2fsa.sherpa.onnx.GeneratedAudio
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.mythos.library.core.common.shortMessage
 import com.mythos.library.core.logging.AppLogger
@@ -24,9 +23,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,11 +39,46 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 
 sealed interface NarratorBookSource {
     data class Reflowable(val content: BookContent) : NarratorBookSource
     data class PlainText(val paragraphs: List<String>, val title: String) : NarratorBookSource
+}
+
+internal class PiperAudio(
+    val samples: FloatArray,
+    val sampleRate: Int,
+)
+
+internal interface PiperTtsHandle {
+    fun generate(
+        text: String,
+        sid: Int,
+        speed: Float,
+    ): PiperAudio
+
+    fun free()
+}
+
+private fun defaultPiperEngineFactory(installed: VoiceInstallState.Installed): PiperTtsHandle {
+    val config = TtsAudioSupport.buildPiperTtsConfig(installed)
+    val tts = OfflineTts(assetManager = null, config = config)
+    return object : PiperTtsHandle {
+        override fun generate(
+            text: String,
+            sid: Int,
+            speed: Float,
+        ): PiperAudio {
+            val audio = tts.generate(text = text, sid = sid, speed = speed)
+            return PiperAudio(audio.samples, audio.sampleRate)
+        }
+
+        override fun free() {
+            tts.free()
+        }
+    }
 }
 
 private data class PrefetchKey(
@@ -60,13 +96,33 @@ private data class PrefetchKey(
  * Handles AudioFocus, headphone-unplug pausing, sleep timers, -15s/+15s seeking, chapter
  * auto-advance, and bidirectional position sync with the visual reader.
  */
-class NarratorController(
+class NarratorController internal constructor(
     private val context: Context,
     private val scope: CoroutineScope,
     private val voiceRepository: VoiceModelRepository,
     private val logger: AppLogger,
     private val onSyncPosition: (positionJson: String, percent: Double, label: String, jumpReader: Boolean) -> Unit,
+    private val piperEngineFactory: (VoiceInstallState.Installed) -> PiperTtsHandle,
+    private val systemTtsInitializer: suspend (Context) -> TextToSpeech,
+    private val cleanupScope: CoroutineScope,
 ) {
+    constructor(
+        context: Context,
+        scope: CoroutineScope,
+        voiceRepository: VoiceModelRepository,
+        logger: AppLogger,
+        onSyncPosition: (positionJson: String, percent: Double, label: String, jumpReader: Boolean) -> Unit,
+    ) : this(
+        context = context,
+        scope = scope,
+        voiceRepository = voiceRepository,
+        logger = logger,
+        onSyncPosition = onSyncPosition,
+        piperEngineFactory = ::defaultPiperEngineFactory,
+        systemTtsInitializer = { ctx -> TtsAudioSupport.initSystemTextToSpeech(ctx) },
+        cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    )
+
     private val _state = MutableStateFlow(NarratorUiState())
     val state: StateFlow<NarratorUiState> = _state.asStateFlow()
 
@@ -74,12 +130,17 @@ class NarratorController(
     private val piperMutex = Mutex()
     private val utteranceCounter = AtomicInteger(0)
 
+    @Volatile
     private var bookSource: NarratorBookSource? = null
     private var prefsJob: Job? = null
+    private var chapterLoadJob: Job? = null
     private var playbackJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var focusRequest: AudioFocusRequest? = null
     private var noisyReceiverRegistered = false
+
+    @Volatile
+    private var released = false
 
     @Volatile
     private var activeAudioTrack: AudioTrack? = null
@@ -88,7 +149,7 @@ class NarratorController(
     private var cachedPiperVoiceId: String? = null
 
     @Volatile
-    private var cachedPiperTts: OfflineTts? = null
+    private var cachedPiperTts: PiperTtsHandle? = null
 
     @Volatile
     private var systemTts: TextToSpeech? = null
@@ -97,7 +158,7 @@ class NarratorController(
     private var systemTtsReady = false
 
     private var prefetchedKey: PrefetchKey? = null
-    private var prefetchedAudio: GeneratedAudio? = null
+    private var prefetchedAudio: PiperAudio? = null
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -127,9 +188,14 @@ class NarratorController(
         }
     }
 
-    fun attachBook(source: NarratorBookSource) {
+    fun attachBook(
+        source: NarratorBookSource,
+        preserveSession: Boolean = false,
+    ) {
         if (bookSource === source) return
-        stopAndClose()
+        if (!preserveSession) {
+            stopAndClose()
+        }
         bookSource = source
     }
 
@@ -138,12 +204,16 @@ class NarratorController(
         bookSource = null
     }
 
+    internal fun hasAttachedBook(): Boolean = bookSource != null
+
     /**
      * Opens Audiobook Listen mode anchored at [currentLocator] (or paragraph index for TXT) and
      * optionally starts playback immediately.
      */
     fun openAtLocator(currentLocator: Locator?, startPlaying: Boolean = true) {
+        if (released) return
         val source = bookSource ?: return
+        chapterLoadJob?.cancel()
         _state.update {
             it.copy(
                 isActive = true,
@@ -152,66 +222,75 @@ class NarratorController(
                 statusText = "Loading chapter...",
             )
         }
-        scope.launch {
-            val targetChapter = when (source) {
-                is NarratorBookSource.Reflowable -> {
-                    val requested = currentLocator?.chapter ?: 0
-                    findFirstSpeakableChapter(source.content, requested, forward = true)
-                        ?: findFirstSpeakableChapter(source.content, requested - 1, forward = false)
+        chapterLoadJob =
+            scope.launch {
+                val targetChapter =
+                    when (source) {
+                        is NarratorBookSource.Reflowable -> {
+                            val requested = currentLocator?.chapter ?: 0
+                            findFirstSpeakableChapter(source.content, requested, forward = true)
+                                ?: findFirstSpeakableChapter(source.content, requested - 1, forward = false)
+                        }
+                        is NarratorBookSource.PlainText -> 0
+                    }
+                if (bookSource !== source) return@launch
+                if (targetChapter == null) {
+                    _state.update {
+                        it.copy(
+                            isActive = true,
+                            isPlaying = false,
+                            isPreparing = false,
+                            errorMessage = "No readable text found in this book for narration.",
+                            statusText = "",
+                        )
+                    }
+                    return@launch
                 }
-                is NarratorBookSource.PlainText -> 0
-            }
-            if (targetChapter == null) {
+
+                val loaded = loadChapterData(source, targetChapter)
+                if (bookSource !== source) return@launch
+                if (loaded.passages.isEmpty()) {
+                    _state.update {
+                        it.copy(
+                            isActive = true,
+                            isPlaying = false,
+                            isPreparing = false,
+                            errorMessage = "This chapter has no readable text.",
+                            statusText = "",
+                        )
+                    }
+                    return@launch
+                }
+
+                val startPassageIdx =
+                    if (currentLocator != null && currentLocator.chapter == targetChapter) {
+                        NarratorPassageExtractor.findPassageIndexForLocator(loaded.passages, currentLocator)
+                    } else {
+                        0
+                    }
+
+                val speed = _state.value.speed
+                val timing = NarratorPassageExtractor.computeChapterTiming(loaded.passages, startPassageIdx, 0f, speed)
                 _state.update {
                     it.copy(
                         isActive = true,
                         isPlaying = false,
-                        errorMessage = "No readable text found in this book for narration.",
+                        isPreparing = false,
+                        errorMessage = null,
+                        chapterIndex = targetChapter,
+                        chapterTitle = loaded.title,
+                        totalChapters = loaded.totalChapters,
+                        passages = loaded.passages,
+                        currentPassageIndex = startPassageIdx,
+                        currentPassageProgress = 0f,
+                        timing = timing,
+                        statusText = idleStatusText(it),
                     )
                 }
-                return@launch
-            }
-
-            val loaded = loadChapterData(source, targetChapter)
-            if (loaded.passages.isEmpty()) {
-                _state.update {
-                    it.copy(
-                        isActive = true,
-                        isPlaying = false,
-                        errorMessage = "This chapter has no readable text.",
-                    )
+                if (startPlaying) {
+                    play()
                 }
-                return@launch
             }
-
-            val startPassageIdx = if (currentLocator != null && currentLocator.chapter == targetChapter) {
-                NarratorPassageExtractor.findPassageIndexForLocator(loaded.passages, currentLocator)
-            } else {
-                0
-            }
-
-            val speed = _state.value.speed
-            val timing = NarratorPassageExtractor.computeChapterTiming(loaded.passages, startPassageIdx, 0f, speed)
-            _state.update {
-                it.copy(
-                    isActive = true,
-                    isPlaying = false,
-                    isPreparing = false,
-                    errorMessage = null,
-                    chapterIndex = targetChapter,
-                    chapterTitle = loaded.title,
-                    totalChapters = loaded.totalChapters,
-                    passages = loaded.passages,
-                    currentPassageIndex = startPassageIdx,
-                    currentPassageProgress = 0f,
-                    timing = timing,
-                    statusText = idleStatusText(it),
-                )
-            }
-            if (startPlaying) {
-                play()
-            }
-        }
     }
 
     fun togglePlayPause() {
@@ -223,6 +302,7 @@ class NarratorController(
     }
 
     fun play() {
+        if (released) return
         val current = _state.value
         if (!current.isActive || current.passages.isEmpty()) return
         if (current.isPlaying && playbackJob?.isActive == true) return
@@ -252,6 +332,8 @@ class NarratorController(
     }
 
     fun stopAndClose() {
+        chapterLoadJob?.cancel()
+        chapterLoadJob = null
         pause()
         cancelSleepTimer()
         clearPrefetch()
@@ -316,42 +398,57 @@ class NarratorController(
     fun previousChapter() {
         val source = bookSource as? NarratorBookSource.Reflowable ?: return
         val current = _state.value
-        scope.launch {
-            val prev = findFirstSpeakableChapter(source.content, current.chapterIndex - 1, forward = false)
-                ?: return@launch
-            switchToChapter(prev, autoPlay = current.isPlaying)
-        }
+        chapterLoadJob?.cancel()
+        chapterLoadJob =
+            scope.launch {
+                val prev =
+                    findFirstSpeakableChapter(source.content, current.chapterIndex - 1, forward = false)
+                        ?: return@launch
+                if (bookSource !== source) return@launch
+                switchToChapter(source, prev, autoPlay = current.isPlaying)
+            }
     }
 
     fun nextChapter() {
         val source = bookSource as? NarratorBookSource.Reflowable ?: return
         val current = _state.value
-        scope.launch {
-            val next = findFirstSpeakableChapter(source.content, current.chapterIndex + 1, forward = true)
-                ?: return@launch
-            switchToChapter(next, autoPlay = current.isPlaying)
-        }
+        chapterLoadJob?.cancel()
+        chapterLoadJob =
+            scope.launch {
+                val next =
+                    findFirstSpeakableChapter(source.content, current.chapterIndex + 1, forward = true)
+                        ?: return@launch
+                if (bookSource !== source) return@launch
+                switchToChapter(source, next, autoPlay = current.isPlaying)
+            }
     }
 
     fun jumpToChapter(chapterIndex: Int, anchor: String? = null) {
         val source = bookSource as? NarratorBookSource.Reflowable ?: return
         val wasPlaying = _state.value.isPlaying
-        scope.launch {
-            val resolvedChapter = findFirstSpeakableChapter(source.content, chapterIndex, forward = true)
-                ?: return@launch
-            val loaded = loadChapterData(source, resolvedChapter)
-            if (loaded.passages.isEmpty()) return@launch
-            val anchorBlock = if (resolvedChapter == chapterIndex && !anchor.isNullOrBlank()) {
-                withContext(Dispatchers.IO) { source.content.blockForAnchor(resolvedChapter, anchor) } ?: 0
-            } else {
-                0
+        chapterLoadJob?.cancel()
+        chapterLoadJob =
+            scope.launch {
+                val resolvedChapter =
+                    findFirstSpeakableChapter(source.content, chapterIndex, forward = true)
+                        ?: return@launch
+                if (bookSource !== source) return@launch
+                val loaded = loadChapterData(source, resolvedChapter)
+                if (bookSource !== source || loaded.passages.isEmpty()) return@launch
+                val anchorBlock =
+                    if (resolvedChapter == chapterIndex && !anchor.isNullOrBlank()) {
+                        withContext(Dispatchers.IO) { source.content.blockForAnchor(resolvedChapter, anchor) } ?: 0
+                    } else {
+                        0
+                    }
+                if (bookSource !== source) return@launch
+                val startIdx =
+                    NarratorPassageExtractor.findPassageIndexForLocator(
+                        loaded.passages,
+                        Locator(resolvedChapter, anchorBlock, 0),
+                    )
+                applyLoadedChapter(loaded, startIdx, autoPlay = wasPlaying)
             }
-            val startIdx = NarratorPassageExtractor.findPassageIndexForLocator(
-                loaded.passages,
-                Locator(resolvedChapter, anchorBlock, 0),
-            )
-            applyLoadedChapter(loaded, startIdx, autoPlay = wasPlaying)
-        }
     }
 
     fun setSpeed(speed: Float) {
@@ -400,7 +497,8 @@ class NarratorController(
     }
 
     fun release() {
-        stopAndClose()
+        released = true
+        detachBook()
         prefsJob?.cancel()
         prefsJob = null
         releaseNativeTtsEngines()
@@ -454,10 +552,14 @@ class NarratorController(
         return candidate
     }
 
-    private suspend fun switchToChapter(chapterIndex: Int, autoPlay: Boolean) {
-        val source = bookSource ?: return
+    private suspend fun switchToChapter(
+        source: NarratorBookSource,
+        chapterIndex: Int,
+        autoPlay: Boolean,
+    ) {
+        if (bookSource !== source) return
         val loaded = loadChapterData(source, chapterIndex)
-        if (loaded.passages.isEmpty()) return
+        if (bookSource !== source || loaded.passages.isEmpty()) return
         applyLoadedChapter(loaded, 0, autoPlay = autoPlay)
     }
 
@@ -510,7 +612,7 @@ class NarratorController(
                     if (current.chapterIndex != chapterIdx || current.passages.isEmpty()) {
                         val source = bookSource ?: break
                         val loaded = loadChapterData(source, chapterIdx)
-                        if (loaded.passages.isEmpty()) break
+                        if (bookSource !== source || loaded.passages.isEmpty()) break
                         val timing = NarratorPassageExtractor.computeChapterTiming(
                             loaded.passages,
                             passageIdx.coerceIn(0, loaded.passages.lastIndex),
@@ -664,30 +766,31 @@ class NarratorController(
         val speedBucket = (speed * 100f).toInt()
         val key = PrefetchKey(chapterIdx, passage.index, voice.id, speedBucket)
 
-        val audio: GeneratedAudio = if (prefetchedKey == key && prefetchedAudio != null) {
-            val hit = prefetchedAudio!!
-            prefetchedKey = null
-            prefetchedAudio = null
-            hit
-        } else {
-            _state.update {
-                it.copy(
-                    isPreparing = true,
-                    statusText = "Synthesizing passage...",
+        val audio: PiperAudio =
+            if (prefetchedKey == key && prefetchedAudio != null) {
+                val hit = prefetchedAudio!!
+                prefetchedKey = null
+                prefetchedAudio = null
+                hit
+            } else {
+                _state.update {
+                    it.copy(
+                        isPreparing = true,
+                        statusText = "Synthesizing passage...",
+                    )
+                }
+                generateWithPiper(
+                    voiceId = voice.id,
+                    installed = installed,
+                    text = passage.text,
+                    speed = speed,
                 )
             }
-            val tts = ensurePiperTts(voice.id, installed)
-            withContext(Dispatchers.Default) {
-                piperMutex.withLock {
-                    tts.generate(text = passage.text, sid = 0, speed = speed)
-                }
-            }
-        }
 
         if (audio.samples.isEmpty()) return@coroutineScope
 
         // Pre-synthesize the next passage in parallel while the current passage plays.
-        var prefetchJob: Deferred<Pair<PrefetchKey, GeneratedAudio>?>? = null
+        var prefetchJob: Deferred<Pair<PrefetchKey, PiperAudio>?>? = null
         if (nextPassage != null) {
             val nextKey = PrefetchKey(chapterIdx, nextPassage.index, voice.id, speedBucket)
             _state.update {
@@ -696,15 +799,23 @@ class NarratorController(
                     statusText = "Preparing next passage...",
                 )
             }
-            prefetchJob = async(Dispatchers.Default) {
-                runCatching {
-                    val tts = ensurePiperTts(voice.id, installed)
-                    val nextAudio = piperMutex.withLock {
-                        tts.generate(text = nextPassage.text, sid = 0, speed = speed)
+            prefetchJob =
+                async(Dispatchers.Default) {
+                    try {
+                        val nextAudio =
+                            generateWithPiper(
+                                voiceId = voice.id,
+                                installed = installed,
+                                text = nextPassage.text,
+                                speed = speed,
+                            )
+                        nextKey to nextAudio
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        null
                     }
-                    nextKey to nextAudio
-                }.getOrNull()
-            }
+                }
         } else {
             _state.update {
                 it.copy(
@@ -788,25 +899,37 @@ class NarratorController(
         }
     }
 
-    private suspend fun ensurePiperTts(
+    private suspend fun generateWithPiper(
         voiceId: String,
         installed: VoiceInstallState.Installed,
-    ): OfflineTts = piperMutex.withLock {
+        text: String,
+        speed: Float,
+    ): PiperAudio =
+        withContext(Dispatchers.Default) {
+            piperMutex.withLock {
+                if (released) throw CancellationException("NarratorController released")
+                coroutineContext.ensureActive()
+                val tts = ensurePiperTtsLocked(voiceId, installed)
+                tts.generate(text = text, sid = 0, speed = speed)
+            }
+        }
+
+    private fun ensurePiperTtsLocked(
+        voiceId: String,
+        installed: VoiceInstallState.Installed,
+    ): PiperTtsHandle {
         val existing = cachedPiperTts
         if (existing != null && cachedPiperVoiceId == voiceId) {
-            return@withLock existing
+            return existing
         }
         existing?.let { old -> runCatching { old.free() } }
         cachedPiperTts = null
         cachedPiperVoiceId = null
 
-        val config = TtsAudioSupport.buildPiperTtsConfig(installed)
-        val created = withContext(Dispatchers.Default) {
-            OfflineTts(assetManager = null, config = config)
-        }
+        val created = piperEngineFactory(installed)
         cachedPiperTts = created
         cachedPiperVoiceId = voiceId
-        created
+        return created
     }
 
     private suspend fun speakWithSystemTts(
@@ -891,7 +1014,11 @@ class NarratorController(
     private suspend fun ensureSystemTts(): TextToSpeech {
         val existing = systemTts
         if (existing != null && systemTtsReady) return existing
-        val created = TtsAudioSupport.initSystemTextToSpeech(context)
+        val created = systemTtsInitializer(context)
+        if (released) {
+            runCatching { created.shutdown() }
+            throw CancellationException("NarratorController released")
+        }
         systemTts = created
         systemTtsReady = true
         return created
@@ -910,9 +1037,13 @@ class NarratorController(
 
     private fun releaseNativeTtsEngines() {
         stopImmediateAudio()
-        cachedPiperTts?.let { tts -> runCatching { tts.free() } }
-        cachedPiperTts = null
-        cachedPiperVoiceId = null
+        cleanupScope.launch {
+            piperMutex.withLock {
+                cachedPiperTts?.let { tts -> runCatching { tts.free() } }
+                cachedPiperTts = null
+                cachedPiperVoiceId = null
+            }
+        }
 
         systemTts?.let { tts -> runCatching { tts.shutdown() } }
         systemTts = null
@@ -993,6 +1124,12 @@ class NarratorController(
             }
         }
 
+    internal var audioFocusHeld: Boolean = false
+        private set
+
+    internal val isNoisyReceiverRegistered: Boolean
+        get() = noisyReceiverRegistered
+
     private fun requestAudioFocus(): Boolean {
         val req = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(TtsAudioSupport.speechAudioAttributes())
@@ -1000,13 +1137,16 @@ class NarratorController(
             .setOnAudioFocusChangeListener(audioFocusListener)
             .build()
             .also { focusRequest = it }
-        return audioManager.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        val granted = audioManager.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (granted) audioFocusHeld = true
+        return granted
     }
 
     private fun abandonAudioFocus() {
         focusRequest?.let { req ->
             runCatching { audioManager.abandonAudioFocusRequest(req) }
         }
+        audioFocusHeld = false
     }
 
     private fun registerNoisyReceiver() {

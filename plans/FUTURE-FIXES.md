@@ -43,7 +43,7 @@ evidence, effort (S/M/L), and the test that proves it.
 | 1 | Sync data-integrity guards & cold-start auth hydration | Low (prevents data loss) | 0 | Done |
 | 2 | Sync protocol hardening & outbox coalescing | Medium (needs server contract check) | 0, 1 | Done |
 | 3 | Transfer, PDF/CBZ, TTS download & parser crash/data-loss fixes | Low (local only) | 0 | Done |
-| 4 | Reader, Narrator JNI & Activity lifecycle correctness | Medium (state machine) | 0 | Not started |
+| 4 | Reader, Narrator JNI & Activity lifecycle correctness | Medium (state machine) | 0 | Done |
 | 5 | Security hardening | Low-Medium (host pinning first) | 0 | Not started |
 | 6 | Annotation data safety | Medium (destructive cleanup) | 0, 5 | Not started |
 | 7 | Performance & UI quick wins | Low (UI/perf only) | 0 | Not started |
@@ -239,29 +239,29 @@ fast back-and-forth, Back gesture, audiobook voice switch) per PR.
 
 ### Tasks
 
-- [ ] **COR-17** Eliminate Sherpa-ONNX `OfflineTts` native use-after-free (`SIGSEGV`) in
+- [x] **COR-17** Eliminate Sherpa-ONNX `OfflineTts` native use-after-free (`SIGSEGV`) in
       `NarratorController`: keep `ensurePiperTts()` + `tts.generate()` inside a single `piperMutex.withLock`
       block with a `@Volatile released` flag, and run `free()` under `piperMutex` on an independent
       cleanup scope so `releaseNativeTtsEngines()` and voice switching never free a handle mid-inference.
       Evidence: `NarratorController.kt:679-685,700-706,791-810,911-920`. Effort S-M.
-- [ ] **COR-18** Fix `TtsAudioSupport.initSystemTextToSpeech()` to call `cont.resumeWithException(IOException(...))`
+- [x] **COR-18** Fix `TtsAudioSupport.initSystemTextToSpeech()` to call `cont.resumeWithException(IOException(...))`
       instead of `cont.cancel(IOException(...))` so Android TTS init failures enter caller error handlers
       instead of rethrowing `CancellationException`, leaking AudioFocus/`BroadcastReceiver`, and wedging UI.
       Evidence: `TtsAudioSupport.kt:122-130`, `NarratorController.kt:636-651`, `VoiceModelRepository.kt:335-340`.
       Effort S. Test: failed TTS init releases focus/receiver and surfaces error state.
-- [ ] **COR-19** Track `NarratorController` chapter-load coroutines (`openAtLocator`, `previousChapter`,
+- [x] **COR-19** Track `NarratorController` chapter-load coroutines (`openAtLocator`, `previousChapter`,
       `nextChapter`, `jumpToChapter`) in a single cancellable `chapterLoadJob` (cancelled in `stopAndClose()`
       and `detachBook()`, re-verifying `bookSource === source`), and clear `isPreparing = false` on empty-text
       error returns. Evidence: `NarratorController.kt:145-215,316-355`. Effort S.
-- [ ] **COR-08** Track and cancel the whole `load()` coroutine (and its annotation collector + background
+- [x] **COR-08** Track and cancel the whole `load()` coroutine (and its annotation collector + background
       refresh) so only the newest session can update `_uiState`. Evidence: `ReaderViewModel.kt:168-252`,
       `ReaderScreen.kt:131-136`. Effort S.
-- [ ] **COR-09** Move teardown to `onCleared`/explicit close; `onReaderDisposed` should only flush progress.
+- [x] **COR-09** Move teardown to `onCleared`/explicit close; `onReaderDisposed` should only flush progress.
       Evidence: `ReaderScreen.kt:138-142`, `ReaderViewModel.kt:163-166`. Effort M, risk MED.
       QA: rotate during narration → narration continues; reopen at the latest position.
-- [ ] **PERF-02a** Clear `NarratorController.bookSource` and `loadedBookContent` on reader close.
+- [x] **PERF-02a** Clear `NarratorController.bookSource` and `loadedBookContent` on reader close.
       Evidence: `NarratorController.kt:77,136-139`, `ReaderViewModel.kt:154,163-166`. Effort S.
-- [ ] **COR-20** Navigation & Activity/screen lifecycle fixes:
+- [x] **COR-20** Navigation & Activity/screen lifecycle fixes:
       - Add `BackHandler(onBack = onBack)` in `BookDetailScreen` and close reader via `BackHandler` in
         `ReaderScreen` when no sub-overlay is open (`BookDetailScreen.kt:192-263`, `ReaderScreen.kt:151-156`).
       - Persist `MainActivity.incomingUploads` across config changes and hold splash screen until
