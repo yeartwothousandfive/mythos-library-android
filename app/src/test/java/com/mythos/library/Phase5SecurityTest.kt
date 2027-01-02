@@ -247,7 +247,7 @@ class Phase5SecurityTest {
         }
 
     @Test
-    fun voiceModelRepositoryRejectsTraversalIdsOnLookupAndDelete() =
+    fun voiceModelRepositoryRejectsTraversalIdsOnLookupAndDelete() {
         runBlocking {
             val repo =
                 VoiceModelRepository(
@@ -258,21 +258,24 @@ class Phase5SecurityTest {
                     discoverSystemVoicesOnInit = false,
                 )
             val canaryDir = File(context.filesDir, "canary_keep").apply { mkdirs() }
-            val canaryFile = File(canaryDir, "important.txt").apply { writeText("keep") }
-
-            var threw = false
             try {
-                repo.voiceDir("../canary_keep")
-            } catch (_: IllegalArgumentException) {
-                threw = true
+                val canaryFile = File(canaryDir, "important.txt").apply { writeText("keep") }
+
+                var threw = false
+                try {
+                    repo.voiceDir("../canary_keep")
+                } catch (_: IllegalArgumentException) {
+                    threw = true
+                }
+                assertTrue("Traversal voiceId must be rejected by voiceDir()", threw)
+
+                repo.removeVoice("../canary_keep")
+                delay(100L)
+                assertTrue("Traversal removeVoice must never delete sibling directory", canaryFile.exists())
+                assertEquals(null, repo.getInstalledNeuralModel("system:default"))
+            } finally {
+                canaryDir.deleteRecursively()
             }
-            assertTrue("Traversal voiceId must be rejected by voiceDir()", threw)
-
-            repo.removeVoice("../canary_keep")
-            delay(100L)
-            assertTrue("Traversal removeVoice must never delete sibling directory", canaryFile.exists())
-            assertEquals(null, repo.getInstalledNeuralModel("system:default"))
-
-            canaryDir.deleteRecursively()
         }
+    }
 }
