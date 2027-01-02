@@ -389,7 +389,7 @@ fun ReaderScreen(
                                 onClick = {
                                     runCatching {
                                         context.startActivity(
-                                            viewModel.transferManager.buildExternalOpenIntent(localFile, file.mimeType),
+                                            viewModel.transferManager.buildExternalOpenIntent(localFile, file.format),
                                         )
                                     }.onFailure { err ->
                                         viewModel.logEngineEvent(

@@ -131,6 +131,18 @@ interface MythosDao {
     @Query("DELETE FROM books")
     suspend fun clearAllBooks()
 
+    @Query("DELETE FROM book_files")
+    suspend fun clearBookFiles()
+
+    @Query("DELETE FROM reading_progress")
+    suspend fun clearReadingProgress()
+
+    @Query("DELETE FROM downloads")
+    suspend fun clearDownloads()
+
+    @Query("DELETE FROM sync_outbox")
+    suspend fun clearSyncOutbox()
+
     @Query("DELETE FROM collections")
     suspend fun clearCollections()
 

@@ -197,4 +197,45 @@ class NarratorEngineTest {
         }
         return baos.toByteArray()
     }
+
+    @Test
+    fun catalogVoicesPinSha256AndEnforceHttpsHostAndVoiceIdGuards() {
+        val sha256Regex = Regex("^[0-9a-f]{64}$")
+        for (voice in NarratorVoiceCatalog.NEURAL_VOICES) {
+            assertTrue("Missing or malformed sha256 for ${voice.id}", voice.sha256?.matches(sha256Regex) == true)
+            assertTrue(
+                "Unexpected model host for ${voice.id}",
+                NarratorVoiceCatalog.isAllowedDownloadUrl(voice.downloadUrl),
+            )
+            assertTrue(
+                "Unexpected sample host for ${voice.id}",
+                NarratorVoiceCatalog.isAllowedSampleUrl(voice.sampleUrl),
+            )
+            assertTrue("Unsafe voiceId ${voice.id}", NarratorVoiceCatalog.isSafeVoiceId(voice.id))
+        }
+
+        val validDigest = "a".repeat(64)
+        assertTrue(NarratorVoiceCatalog.verifyArchiveSha256(validDigest, validDigest.uppercase()))
+        assertTrue(!NarratorVoiceCatalog.verifyArchiveSha256(validDigest, "b".repeat(64)))
+        assertTrue(!NarratorVoiceCatalog.verifyArchiveSha256(validDigest, null))
+        assertTrue(!NarratorVoiceCatalog.verifyArchiveSha256(validDigest, ""))
+
+        assertTrue(
+            !NarratorVoiceCatalog.isAllowedDownloadUrl(
+                "http://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/x.tar.bz2",
+            ),
+        )
+        assertTrue(
+            !NarratorVoiceCatalog.isAllowedDownloadUrl(
+                "https://evil.example.com/k2-fsa/sherpa-onnx/releases/download/tts-models/x.tar.bz2",
+            ),
+        )
+        assertTrue(!NarratorVoiceCatalog.isAllowedSampleUrl("https://evil.example.com/piper-samples/samples/a.mp3"))
+
+        assertTrue(!NarratorVoiceCatalog.isSafeVoiceId("../escape"))
+        assertTrue(!NarratorVoiceCatalog.isSafeVoiceId("a/b"))
+        assertTrue(!NarratorVoiceCatalog.isSafeVoiceId(".."))
+        assertTrue(!NarratorVoiceCatalog.isSafeVoiceId("."))
+        assertTrue(!NarratorVoiceCatalog.isSafeVoiceId("system:default"))
+    }
 }

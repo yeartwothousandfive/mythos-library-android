@@ -169,7 +169,10 @@ class MainActivity : ComponentActivity() {
         val extracted = IncomingUploadIntentParser.extract(intent, packageName)
         if (extracted.isNotEmpty()) {
             appLogger.i("Share", "Captured ${extracted.size} incoming file(s) via ${intent?.action}")
-            incomingUploads = (incomingUploads + extracted).distinctBy { it.uri }
+            incomingUploads =
+                (incomingUploads + extracted)
+                    .distinctBy { it.uri }
+                    .take(IncomingUploadIntentParser.MAX_INCOMING_URIS)
         }
     }
 
@@ -198,9 +201,12 @@ class MainActivity : ComponentActivity() {
             return uris
                 .mapIndexedNotNull { idx, rawUri ->
                     if (rawUri.isBlank()) return@mapIndexedNotNull null
+                    val parsed = Uri.parse(rawUri)
+                    if (!parsed.scheme.equals("content", ignoreCase = true)) return@mapIndexedNotNull null
                     val mime = mimes.getOrNull(idx)?.takeIf { it.isNotBlank() }
-                    IncomingUploadRequest(uri = Uri.parse(rawUri), mimeType = mime)
+                    IncomingUploadRequest(uri = parsed, mimeType = mime)
                 }.distinctBy { it.uri }
+                .take(IncomingUploadIntentParser.MAX_INCOMING_URIS)
         }
     }
 }

@@ -136,4 +136,45 @@ class SecureAuthStoreTest {
         assertTrue("Non-http(s) URL must be rejected", rejected)
         assertNull(SecureAuthStore.normalizeServerUrl("not a url"))
     }
+
+    @Test
+    fun transientDecryptFailureIsNotCachedPermanently() =
+        runBlocking {
+            store.saveCredentials(
+                serverUrl = "https://books.example.com",
+                bearerToken = "mythos_m1_token",
+                tokenId = 7L,
+                deviceName = "Pixel",
+                expiresAt = "2027-01-01 00:00:00",
+            )
+
+            val freshStore = newStore()
+            cipher.failDecrypt = true
+            val failed = freshStore.currentSession()
+            assertFalse(failed.isAuthenticated)
+
+            // Once Keystore recovers, the same SecureAuthStore instance must retry and succeed.
+            cipher.failDecrypt = false
+            val recovered = freshStore.currentSession()
+            assertTrue(recovered.isAuthenticated)
+            assertEquals("https://books.example.com", recovered.serverUrl)
+            assertEquals("mythos_m1_token", recovered.bearerToken)
+        }
+
+    @Test
+    fun detectsServerSwitchEvenAfterSaveServerUrlUpdatesLoginInput() =
+        runBlocking {
+            store.saveCredentials(
+                serverUrl = "https://server-a.example.com",
+                bearerToken = "mythos_m1_a",
+                tokenId = 1L,
+                deviceName = "Pixel",
+                expiresAt = "2027-01-01 00:00:00",
+            )
+            store.clearTokenOnly()
+            store.saveServerUrl("https://server-b.example.com")
+
+            assertFalse(store.isSwitchingServer("https://server-a.example.com"))
+            assertTrue(store.isSwitchingServer("https://server-b.example.com"))
+        }
 }

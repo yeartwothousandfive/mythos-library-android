@@ -15,6 +15,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.mythos.library.core.common.shortMessage
+import com.mythos.library.core.common.toHexString
 import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.network.StorageClient
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -40,6 +41,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -145,6 +147,7 @@ class VoiceModelRepository internal constructor(
     }
 
     fun getInstalledNeuralModel(voiceId: String): VoiceInstallState.Installed? {
+        if (!NarratorVoiceCatalog.isSafeVoiceId(voiceId)) return null
         val cached = _installStates.value[voiceId] as? VoiceInstallState.Installed
         if (cached != null && File(cached.modelPath).exists()) return cached
         val inspected = VoiceArchiveExtractor.inspectInstalledDir(voiceDir(voiceId)) ?: return null
@@ -192,8 +195,25 @@ class VoiceModelRepository internal constructor(
     }
 
     fun installVoice(voiceId: String) {
+        if (!NarratorVoiceCatalog.isSafeVoiceId(voiceId)) {
+            logger.w("TTS", "Rejected install request for unsafe voiceId")
+            return
+        }
         val voice = NarratorVoiceCatalog.findNeuralById(voiceId) ?: return
         val downloadUrl = voice.downloadUrl ?: return
+        if (!NarratorVoiceCatalog.isAllowedDownloadUrl(downloadUrl)) {
+            logger.e("TTS", "Rejected voice download URL outside allowed HTTPS host for '${voice.id}'")
+            _installStates.update { it + (voiceId to VoiceInstallState.Failed("Voice download URL is not trusted.")) }
+            return
+        }
+        val expectedSha256 = voice.sha256
+        if (expectedSha256.isNullOrBlank()) {
+            logger.e("TTS", "Refusing to download unverified voice '${voice.id}' (missing pinned SHA-256)")
+            _installStates.update {
+                it + (voiceId to VoiceInstallState.Failed("Voice model is missing a verified checksum."))
+            }
+            return
+        }
 
         lateinit var job: Job
         job =
@@ -219,8 +239,12 @@ class VoiceModelRepository internal constructor(
                         currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
                             if (cause is CancellationException) call.cancel()
                         }
+                    val digest = MessageDigest.getInstance("SHA-256")
                     try {
                         call.execute().use { response ->
+                            if (!response.request.url.isHttps) {
+                                throw SecurityException("Voice download redirected off HTTPS")
+                            }
                             if (!response.isSuccessful) {
                                 throw IOException("Voice download failed (HTTP ${response.code})")
                             }
@@ -248,6 +272,7 @@ class VoiceModelRepository internal constructor(
                                             )
                                         }
                                         out.write(buf, 0, read)
+                                        digest.update(buf, 0, read)
                                         val now = System.currentTimeMillis()
                                         if (now - lastReportMs >= 120L ||
                                             (totalBytes > 0L && bytesRead >= totalBytes)
@@ -279,8 +304,13 @@ class VoiceModelRepository internal constructor(
                         cancelHandle?.dispose()
                     }
 
+                    val actualSha256 = digest.digest().toHexString()
+                    if (!NarratorVoiceCatalog.verifyArchiveSha256(actualSha256, expectedSha256)) {
+                        throw SecurityException("Voice archive checksum mismatch for '${voice.displayName}'.")
+                    }
+
                     _installStates.update { it + (voiceId to VoiceInstallState.Extracting) }
-                    logger.i("TTS", "Extracting neural voice '${voice.displayName}'")
+                    logger.i("TTS", "Extracting verified neural voice '${voice.displayName}'")
 
                     val extracted =
                         archiveFile.inputStream().use { stream ->
@@ -358,13 +388,22 @@ class VoiceModelRepository internal constructor(
     }
 
     fun removeVoice(voiceId: String) {
+        if (!NarratorVoiceCatalog.isSafeVoiceId(voiceId)) {
+            logger.w("TTS", "Rejected removeVoice request for unsafe voiceId")
+            return
+        }
+        val targetDir =
+            runCatching { voiceDir(voiceId) }.getOrElse { err ->
+                logger.w("TTS", "Rejected removeVoice path: ${err.shortMessage()}")
+                return
+            }
         val cancelledJob = cancelInstallJob(voiceId)
         scope.launch {
             cancelledJob?.join()
             if (_samplePlayingVoiceId.value == voiceId) {
                 stopSample()
             }
-            voiceDir(voiceId).deleteRecursively()
+            targetDir.deleteRecursively()
             _installStates.update { it + (voiceId to VoiceInstallState.NotInstalled) }
             val currentPrefs = preferencesFlow.first()
             if (currentPrefs.selectedVoiceId == voiceId) {
@@ -464,7 +503,13 @@ class VoiceModelRepository internal constructor(
     }
 
     private suspend fun playRemoteSampleMp3(voice: NarratorVoice) {
+        if (!NarratorVoiceCatalog.isSafeVoiceId(voice.id)) {
+            throw SecurityException("Invalid voice ID")
+        }
         val url = voice.sampleUrl ?: throw IOException("No sample preview URL available")
+        if (!NarratorVoiceCatalog.isAllowedSampleUrl(url)) {
+            throw SecurityException("Voice sample URL is outside the allowed HTTPS host")
+        }
         sampleCacheDir.mkdirs()
         val cachedFile = File(sampleCacheDir, "${voice.id}.mp3")
         if (!cachedFile.exists() || cachedFile.length() == 0L) {
@@ -482,6 +527,9 @@ class VoiceModelRepository internal constructor(
                 }
             try {
                 call.execute().use { resp ->
+                    if (!resp.request.url.isHttps) {
+                        throw SecurityException("Voice sample redirected off HTTPS")
+                    }
                     if (!resp.isSuccessful) throw IOException("Could not load voice sample (HTTP ${resp.code})")
                     val body = resp.body ?: throw IOException("Empty sample audio")
                     val contentLen = body.contentLength()
@@ -675,7 +723,15 @@ class VoiceModelRepository internal constructor(
         }
     }
 
-    private fun voiceDir(voiceId: String): File = File(voicesRootDir, voiceId)
+    internal fun voiceDir(voiceId: String): File {
+        require(NarratorVoiceCatalog.isSafeVoiceId(voiceId)) { "Unsafe voice ID" }
+        val rootCanonical = voicesRootDir.canonicalFile
+        val candidate = File(rootCanonical, voiceId).canonicalFile
+        if (candidate.parentFile != rootCanonical) {
+            throw SecurityException("Voice directory escapes voices root")
+        }
+        return candidate
+    }
 
     private companion object {
         const val MAX_VOICE_ARCHIVE_BYTES = 200L * 1024L * 1024L

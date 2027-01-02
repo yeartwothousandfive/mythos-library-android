@@ -44,7 +44,7 @@ evidence, effort (S/M/L), and the test that proves it.
 | 2 | Sync protocol hardening & outbox coalescing | Medium (needs server contract check) | 0, 1 | Done |
 | 3 | Transfer, PDF/CBZ, TTS download & parser crash/data-loss fixes | Low (local only) | 0 | Done |
 | 4 | Reader, Narrator JNI & Activity lifecycle correctness | Medium (state machine) | 0 | Done |
-| 5 | Security hardening | Low-Medium (host pinning first) | 0 | Not started |
+| 5 | Security hardening | Low-Medium (host pinning first) | 0 | Done |
 | 6 | Annotation data safety | Medium (destructive cleanup) | 0, 5 | Not started |
 | 7 | Performance & UI quick wins | Low (UI/perf only) | 0 | Not started |
 | 8 | Architecture consolidation | Medium (large diffs, no behavior change) | 0–7 recommended | Not started |
@@ -290,34 +290,34 @@ a hash is configured. SEC-04 only reduces log content.
 
 ### Tasks
 
-- [ ] **SEC-01** Attach the Bearer only when the resolved URL origin `(scheme, host, port)` equals the
+- [x] **SEC-01** Attach the Bearer only when the resolved URL origin `(scheme, host, port)` equals the
       configured server origin (or the placeholder rewrite path), and only trigger 401 session revocation
       for configured-server origins; omit `Accept: application/json` for Coil image requests and route
       cross-host image/transfer URLs without Bearer. Evidence: `NetworkModule.kt:140-171,216-219`,
       `MythosApp.kt:52-56`, `SharedComponents.kt:41-48`, `TransferWorkers.kt:372-378,610-611`. Effort S.
       Test: absolute URL to a second MockWebServer host gets no `Authorization` and its 401 does not revoke session.
-- [ ] **SEC-03** Drop the `file` scheme from VIEW filters; reject non-`content` URIs and missing read
+- [x] **SEC-03** Drop the `file` scheme from VIEW filters; reject non-`content` URIs and missing read
       grants; cap staged bytes & URI count; stage only after user confirmation. Evidence:
       `AndroidManifest.xml:43-196`, `IncomingUploadSupport.kt:150-185`, `TransferWorkers.kt:143-177`,
       `MainShellScreen.kt:282-287`. Effort S.
-- [ ] **SEC-06** Pin a SHA-256 per TTS voice catalog entry and verify before extraction (fail closed);
+- [x] **SEC-06** Pin a SHA-256 per TTS voice catalog entry and verify before extraction (fail closed);
       keep the download host fixed over HTTPS. Evidence: `VoiceModelRepository.kt:194-235`,
       `NarratorModels.kt:36-37`. Effort S. Test in `NarratorEngineTest`.
-- [ ] **SEC-07** Gate `signOut()` behind `ConfirmActionDialog` (highlighting pending offline mutations),
+- [x] **SEC-07** Gate `signOut()` behind `ConfirmActionDialog` (highlighting pending offline mutations),
       clean up staged uploads on sign-out, and wipe local Room tables, `lastSyncUtc`, and queued WorkManager
       jobs when switching Mythos servers so Server A's outbox/cursor never leaks to Server B. Evidence:
       `MainShellScreen.kt:194-230,371-373`. Effort S-M.
-- [ ] **SEC-08** Derive `ACTION_VIEW` external open MIME type from the validated `file.format` allowlist
+- [x] **SEC-08** Derive `ACTION_VIEW` external open MIME type from the validated `file.format` allowlist
       instead of trusting server-supplied `BookFileEntity.mimeType`. Evidence: `BookDetailScreen.kt:428-437`,
       `TransferWorkers.kt:213-232`. Effort S.
-- [ ] **SEC-09** Synchronize `KeystoreCrypto.getOrCreateKey()`, stop caching transient Keystore decrypt
+- [x] **SEC-09** Synchronize `KeystoreCrypto.getOrCreateKey()`, stop caching transient Keystore decrypt
       failures permanently in `SecureAuthStore`, and align `normalizeServerUrl()` with
       `network_security_config.xml` (reject `http://` in release builds; allow localhost cleartext only in
       debug config). Evidence: `KeystoreCrypto.kt:34-50`, `SecureAuthStore.kt:62-79,184-208`,
       `network_security_config.xml:1-5`. Effort S.
-- [ ] **SEC-10** Defense-in-depth `voiceId` allowlist/path-separator validation in `VoiceModelRepository.voiceDir()`
+- [x] **SEC-10** Defense-in-depth `voiceId` allowlist/path-separator validation in `VoiceModelRepository.voiceDir()`
       and `removeVoice()` before `deleteRecursively()`. Evidence: `VoiceModelRepository.kt:295,561`. Effort S.
-- [ ] **SEC-04** Log filenames as extension+size only; add generic header/JWT redaction with default-deny
+- [x] **SEC-04** Log filenames as extension+size only; add generic header/JWT redaction with default-deny
       for `Authorization`/`*token*`; rotate/age out the log file; test with off-format secrets.
       Evidence: `AppLogger.kt:54-77,351-365,400-416`, `TransferWorkers.kt:180,210,547`. Effort S.
 

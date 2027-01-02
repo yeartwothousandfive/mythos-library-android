@@ -281,6 +281,116 @@ class ApiClientInterceptorTest {
         .get()
         .build()
 
+    @Test
+    fun omitsBearerAndDoesNotRevokeSessionForCrossOriginHost() =
+        runTest {
+            val foreignServer = MockWebServer()
+            foreignServer.start()
+            try {
+                foreignServer.enqueue(MockResponse().setResponseCode(401).setBody("unauthorized"))
+                server.enqueue(MockResponse().setResponseCode(200).setBody("image-bytes"))
+
+                val tracker = ServerStatusTracker()
+                val imageClient =
+                    OkHttpClient
+                        .Builder()
+                        .addInterceptor(
+                            MythosApiInterceptor(
+                                serverUrlProvider = { server.url("/").toString().trimEnd('/') },
+                                bearerTokenProvider = { "mythos_m1_secret_token" },
+                                userAgent = "MythosAndroid/1.0.0",
+                                statusTracker = tracker,
+                                defaultAcceptHeader = null,
+                            ),
+                        ).build()
+
+                tracker.sessionRevoked.test {
+                    // Cross-origin absolute request must never carry Bearer or revoke Mythos session on 401.
+                    val foreignReq =
+                        Request
+                            .Builder()
+                            .url(foreignServer.url("/cover.jpg"))
+                            .get()
+                            .build()
+                    imageClient.newCall(foreignReq).execute().use { resp ->
+                        assertEquals(401, resp.code)
+                    }
+                    val foreignRecorded = foreignServer.takeRequest()
+                    assertNull(
+                        "Cross-origin host must not receive Authorization",
+                        foreignRecorded.getHeader("Authorization"),
+                    )
+                    assertNull("Image client must omit Accept: application/json", foreignRecorded.getHeader("Accept"))
+                    expectNoEvents()
+
+                    // Same-origin absolute request still receives Bearer, without Accept: application/json.
+                    val sameOriginReq =
+                        Request
+                            .Builder()
+                            .url(server.url("/api/v1/books/1/cover"))
+                            .get()
+                            .build()
+                    imageClient.newCall(sameOriginReq).execute().use { resp ->
+                        assertEquals(200, resp.code)
+                    }
+                    val sameRecorded = server.takeRequest()
+                    assertEquals("Bearer mythos_m1_secret_token", sameRecorded.getHeader("Authorization"))
+                    assertNull(sameRecorded.getHeader("Accept"))
+                    cancelAndIgnoreRemainingEvents()
+                }
+            } finally {
+                foreignServer.shutdown()
+            }
+        }
+
+    @Test
+    fun transferClientSelectorRoutesCrossHostUrlsToStorageClient() {
+        val apiClient = OkHttpClient.Builder().build()
+        val storageClient = OkHttpClient.Builder().build()
+        val configured = "https://books.example.com"
+
+        assertEquals(
+            apiClient,
+            com.mythos.library.core.transfer.TransferManager.selectTransferClient(
+                resolvedUrl = "${MythosApiInterceptor.PLACEHOLDER_BASE_URL}api/v1/books/1/file",
+                requiresAuth = true,
+                configuredServerUrl = configured,
+                apiClient = apiClient,
+                storageClient = storageClient,
+            ),
+        )
+        assertEquals(
+            apiClient,
+            com.mythos.library.core.transfer.TransferManager.selectTransferClient(
+                resolvedUrl = "https://books.example.com/api/v1/books/1/file",
+                requiresAuth = true,
+                configuredServerUrl = configured,
+                apiClient = apiClient,
+                storageClient = storageClient,
+            ),
+        )
+        assertEquals(
+            storageClient,
+            com.mythos.library.core.transfer.TransferManager.selectTransferClient(
+                resolvedUrl = "https://r2.cloudflarestorage.com/bucket/file.epub",
+                requiresAuth = true,
+                configuredServerUrl = configured,
+                apiClient = apiClient,
+                storageClient = storageClient,
+            ),
+        )
+        assertEquals(
+            storageClient,
+            com.mythos.library.core.transfer.TransferManager.selectTransferClient(
+                resolvedUrl = "https://books.example.com/api/v1/books/1/file",
+                requiresAuth = false,
+                configuredServerUrl = configured,
+                apiClient = apiClient,
+                storageClient = storageClient,
+            ),
+        )
+    }
+
     private companion object {
         const val TEST_BACKOFF_MS = 1_000L
     }

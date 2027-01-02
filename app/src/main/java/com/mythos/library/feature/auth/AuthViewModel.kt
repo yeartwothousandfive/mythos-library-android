@@ -11,6 +11,7 @@ import com.mythos.library.core.logging.LogRedactor
 import com.mythos.library.core.network.MobileLoginRequestDto
 import com.mythos.library.core.network.MobileLoginResponseDto
 import com.mythos.library.core.network.MythosApiService
+import com.mythos.library.core.sync.SyncManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,6 +42,7 @@ class AuthViewModel
     constructor(
         private val api: MythosApiService,
         private val authStore: SecureAuthStore,
+        private val syncManager: SyncManager,
         private val json: Json,
         private val logger: AppLogger,
     ) : ViewModel() {
@@ -81,7 +83,7 @@ class AuthViewModel
                 _uiState.update {
                     it.copy(
                         errorMessage =
-                            "Enter a valid Mythos server URL (e.g. https://your-library.onrender.com).",
+                            "Enter a valid HTTPS Mythos server URL (e.g. https://your-library.onrender.com).",
                     )
                 }
                 return
@@ -175,6 +177,9 @@ class AuthViewModel
                     val body = response.body()
                     if (response.isSuccessful && body?.ok == true && !body.token.isNullOrBlank()) {
                         logger.i("Auth", "PIN sign-in succeeded (tokenId=${body.tokenId ?: 0L})")
+                        if (authStore.isSwitchingServer(serverUrl)) {
+                            syncManager.wipeLocalDataForServerSwitch()
+                        }
                         authStore.saveCredentials(
                             serverUrl = serverUrl,
                             bearerToken = body.token,

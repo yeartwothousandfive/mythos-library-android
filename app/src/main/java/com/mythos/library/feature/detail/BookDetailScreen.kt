@@ -860,7 +860,7 @@ fun BookDetailScreen(
                                                 val intent =
                                                     viewModel.transferManager.buildExternalOpenIntent(
                                                         localFile,
-                                                        file.mimeType,
+                                                        file.format,
                                                     )
                                                 context.startActivity(intent)
                                             }.onFailure { err ->

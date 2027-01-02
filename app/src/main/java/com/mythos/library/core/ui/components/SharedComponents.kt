@@ -60,12 +60,20 @@ fun resolveCoverUrl(
     serverUrl: String,
     coverPath: String?,
 ): String? {
-    if (coverPath.isNullOrBlank() || serverUrl.isBlank()) return null
-    return if (coverPath.startsWith("http://") || coverPath.startsWith("https://")) {
-        coverPath
-    } else {
-        "${serverUrl.trimEnd('/')}/${coverPath.trimStart('/')}"
+    val trimmedPath = coverPath?.trim().orEmpty()
+    if (trimmedPath.isEmpty() || serverUrl.isBlank()) return null
+    if (trimmedPath.startsWith("http://", ignoreCase = true) ||
+        trimmedPath.startsWith("https://", ignoreCase = true)
+    ) {
+        return trimmedPath
     }
+    if (trimmedPath.contains("://") ||
+        trimmedPath.startsWith("data:", ignoreCase = true) ||
+        trimmedPath.startsWith("javascript:", ignoreCase = true)
+    ) {
+        return null
+    }
+    return "${serverUrl.trimEnd('/')}/${trimmedPath.trimStart('/')}"
 }
 
 /** Human-readable reading status label shared across Library and Book Detail screens. */

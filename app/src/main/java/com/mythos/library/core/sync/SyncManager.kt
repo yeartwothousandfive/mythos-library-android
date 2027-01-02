@@ -25,16 +25,19 @@ import dagger.assisted.AssistedInject
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import retrofit2.Response
+import java.io.File
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -581,6 +584,37 @@ class SyncManager
             if (ids.isEmpty()) return
             for (chunk in ids.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
                 dao.deleteMutationsByIds(chunk)
+            }
+        }
+
+        /**
+         * Wipes all server-scoped local state when switching from one Mythos server to another so
+         * the prior server's outbox mutations, sync cursor, cached library rows, offline files,
+         * staged uploads, and queued background jobs never leak across servers.
+         */
+        suspend fun wipeLocalDataForServerSwitch() {
+            syncMutex.withLock {
+                outboxMutex.withLock {
+                    logger.i("Auth", "Switching Mythos server — wiping local cache, outbox, and queued work")
+                    runCatching { WorkManager.getInstance(context).cancelAllWork() }
+                    db.withTransaction {
+                        dao.clearSyncOutbox()
+                        dao.clearDownloads()
+                        dao.clearAnnotations()
+                        dao.clearCollections()
+                        dao.clearSeries()
+                        dao.clearSmartShelves()
+                        dao.clearReadingProgress()
+                        dao.clearBookFiles()
+                        dao.clearAllBooks()
+                    }
+                    authStore.clearLastSyncUtc()
+                    withContext(Dispatchers.IO) {
+                        File(context.filesDir, "books").deleteRecursively()
+                        File(context.cacheDir, "upload_staging").deleteRecursively()
+                    }
+                    _syncState.value = SyncState()
+                }
             }
         }
 

@@ -33,6 +33,7 @@ import com.mythos.library.core.database.BookFileEntity
 import com.mythos.library.core.database.DownloadEntity
 import com.mythos.library.core.database.MythosDao
 import com.mythos.library.core.logging.AppLogger
+import com.mythos.library.core.logging.LogRedactor
 import com.mythos.library.core.network.ApiClient
 import com.mythos.library.core.network.MythosApiInterceptor
 import com.mythos.library.core.network.MythosApiService
@@ -50,6 +51,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -62,6 +64,14 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+
+data class PendingUploadCandidate(
+    val uri: Uri,
+    val mimeType: String?,
+    val displayFilename: String,
+    val uploadFilename: String,
+    val declaredSizeBytes: Long?,
+)
 
 data class StagedUpload(
     val cachePath: String,
@@ -79,6 +89,8 @@ class TransferManager
         private val logger: AppLogger,
     ) {
         fun booksRootDir(): File = File(context.filesDir, "books").apply { mkdirs() }
+
+        fun uploadStagingDir(): File = File(context.cacheDir, "upload_staging").apply { mkdirs() }
 
         fun localBookFile(
             bookId: Long,
@@ -165,9 +177,39 @@ class TransferManager
         }
 
         /**
-         * Safely streams a `content://` or `file://` URI (from SAF file picker, Android Share Sheet,
-         * or "Open With" `ACTION_VIEW`) into app cache while computing its SHA-256 digest without
-         * loading the file into RAM.
+         * Validates a `content://` URI and resolves its display metadata without copying bytes
+         * to disk, so the UI can show a confirmation dialog before staging.
+         */
+        suspend fun inspectContentUriForUpload(
+            uri: Uri,
+            mimeTypeHint: String? = null,
+        ): Result<PendingUploadCandidate> =
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    validateIncomingUploadUri(uri)
+                    val (rawName, declaredSize) = queryContentMetadata(uri)
+                    if (declaredSize != null && declaredSize > MAX_STAGED_UPLOAD_BYTES) {
+                        throw IllegalArgumentException(
+                            "File exceeds maximum upload size (${MAX_STAGED_UPLOAD_BYTES / (1024 * 1024)} MB).",
+                        )
+                    }
+                    val effectiveMime = resolveEffectiveMimeType(uri, mimeTypeHint)
+                    val resolved = UploadFormatResolver.resolve(rawName, effectiveMime).getOrThrow()
+                    PendingUploadCandidate(
+                        uri = uri,
+                        mimeType = effectiveMime,
+                        displayFilename = resolved.displayFilename,
+                        uploadFilename = resolved.uploadFilename,
+                        declaredSizeBytes = declaredSize,
+                    )
+                }.onFailure { err ->
+                    logger.w("Transfer", "Rejected incoming upload candidate: ${err.shortMessage()}")
+                }
+            }
+
+        /**
+         * Safely streams a validated `content://` URI (after user confirmation) into app cache
+         * while enforcing [MAX_STAGED_UPLOAD_BYTES] and computing its SHA-256 digest.
          */
         suspend fun stageContentUriForUpload(
             uri: Uri,
@@ -175,14 +217,20 @@ class TransferManager
         ): Result<StagedUpload> =
             withContext(Dispatchers.IO) {
                 runCatching {
-                    val rawName = resolveDisplayName(uri)
+                    validateIncomingUploadUri(uri)
+                    val (rawName, declaredSize) = queryContentMetadata(uri)
+                    if (declaredSize != null && declaredSize > MAX_STAGED_UPLOAD_BYTES) {
+                        throw IllegalArgumentException(
+                            "File exceeds maximum upload size (${MAX_STAGED_UPLOAD_BYTES / (1024 * 1024)} MB).",
+                        )
+                    }
                     val effectiveMime = resolveEffectiveMimeType(uri, mimeTypeHint)
                     val resolved = UploadFormatResolver.resolve(rawName, effectiveMime).getOrThrow()
                     val filename = resolved.displayFilename
                     val uploadFilename = resolved.uploadFilename
                     val uploadExt = resolved.uploadExtension
 
-                    val stagingDir = File(context.cacheDir, "upload_staging").apply { mkdirs() }
+                    val stagingDir = uploadStagingDir()
                     val tempFile =
                         File(stagingDir, "stage_${System.currentTimeMillis()}_${filename.hashCode()}.$uploadExt")
                     val digest = MessageDigest.getInstance("SHA-256")
@@ -196,9 +244,14 @@ class TransferManager
                                     currentCoroutineContext().ensureActive()
                                     val read = input.read(buffer)
                                     if (read <= 0) break
+                                    totalBytes += read
+                                    if (totalBytes > MAX_STAGED_UPLOAD_BYTES) {
+                                        throw IllegalArgumentException(
+                                            "File exceeds maximum upload size (${MAX_STAGED_UPLOAD_BYTES / (1024 * 1024)} MB).",
+                                        )
+                                    }
                                     output.write(buffer, 0, read)
                                     digest.update(buffer, 0, read)
-                                    totalBytes += read
                                 }
                             }
                         } ?: error("Unable to read selected file.")
@@ -212,15 +265,8 @@ class TransferManager
                     }
 
                     val shaHex = digest.digest().toHexString()
-                    val stagedLabel =
-                        if (uploadFilename !=
-                            filename
-                        ) {
-                            "$filename as '$uploadFilename'"
-                        } else {
-                            "'$filename'"
-                        }
-                    logger.i("Transfer", "Staged upload $stagedLabel ($totalBytes bytes, sha256=${shaHex.take(12)}…)")
+                    val fileLabel = LogRedactor.formatFileDescriptor(uploadExt, totalBytes)
+                    logger.i("Transfer", "Staged upload $fileLabel (sha256=${shaHex.take(12)}…)")
                     StagedUpload(
                         cachePath = tempFile.absolutePath,
                         originalFilename = uploadFilename,
@@ -231,6 +277,13 @@ class TransferManager
                     logger.e("Transfer", "Failed to stage upload URI: ${err.shortMessage()}", err)
                 }
             }
+
+        suspend fun clearStagedUploads() {
+            runCatching { WorkManager.getInstance(context).cancelAllWorkByTag(UPLOAD_WORK_TAG) }
+            withContext(Dispatchers.IO) {
+                File(context.cacheDir, "upload_staging").deleteRecursively()
+            }
+        }
 
         fun enqueueUpload(staged: StagedUpload) {
             val input =
@@ -245,6 +298,7 @@ class TransferManager
             val request =
                 OneTimeWorkRequestBuilder<UploadBookWorker>()
                     .setInputData(input)
+                    .addTag(UPLOAD_WORK_TAG)
                     .setConstraints(
                         Constraints
                             .Builder()
@@ -254,13 +308,17 @@ class TransferManager
                     .build()
 
             WorkManager.getInstance(context).enqueue(request)
-            logger.i("Transfer", "Queued upload '${staged.originalFilename}' (${staged.sizeBytes} bytes)")
+            logger.i(
+                "Transfer",
+                "Queued upload ${LogRedactor.formatFileDescriptor(staged.originalFilename, staged.sizeBytes)}",
+            )
         }
 
         fun buildExternalOpenIntent(
             file: File,
-            mimeType: String,
+            format: String,
         ): Intent {
+            val safeMimeType = externalMimeTypeForFormat(format)
             val contentUri =
                 FileProvider.getUriForFile(
                     context,
@@ -269,7 +327,7 @@ class TransferManager
                 )
             val baseIntent =
                 Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(contentUri, mimeType)
+                    setDataAndType(contentUri, safeMimeType)
                     clipData = ClipData.newRawUri("", contentUri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
@@ -280,6 +338,12 @@ class TransferManager
                 )
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+
+        private fun validateIncomingUploadUri(uri: Uri) {
+            if (!UploadFormatResolver.isAllowedContentUri(uri, context.packageName)) {
+                throw SecurityException("Only external content:// URIs are supported for upload.")
             }
         }
 
@@ -297,29 +361,34 @@ class TransferManager
             return mimeTypeHint ?: resolverType
         }
 
-        private fun resolveDisplayName(uri: Uri): String? {
-            if (uri.scheme == "content") {
-                val queried =
-                    runCatching {
-                        context.contentResolver
-                            .query(
-                                uri,
-                                arrayOf(OpenableColumns.DISPLAY_NAME),
-                                null,
-                                null,
-                                null,
-                            )?.use { c ->
-                                if (c.moveToFirst()) {
-                                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                                    if (idx >= 0) c.getString(idx) else null
-                                } else {
-                                    null
-                                }
+        private fun queryContentMetadata(uri: Uri): Pair<String?, Long?> {
+            var displayName: String? = null
+            var declaredSize: Long? = null
+            runCatching {
+                context.contentResolver
+                    .query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                        null,
+                        null,
+                        null,
+                    )?.use { c ->
+                        if (c.moveToFirst()) {
+                            val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (nameIdx >= 0 && !c.isNull(nameIdx)) {
+                                displayName = c.getString(nameIdx)?.takeIf { it.isNotBlank() }
                             }
-                    }.getOrNull()
-                if (!queried.isNullOrBlank()) return queried
+                            val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                            if (sizeIdx >= 0 && !c.isNull(sizeIdx)) {
+                                declaredSize = c.getLong(sizeIdx).takeIf { it >= 0L }
+                            }
+                        }
+                    }
             }
-            return uri.lastPathSegment?.substringAfterLast('/')
+            if (displayName == null) {
+                displayName = uri.lastPathSegment?.substringAfterLast('/')
+            }
+            return displayName to declaredSize
         }
 
         companion object {
@@ -328,8 +397,32 @@ class TransferManager
             const val STATUS_COMPLETED = "COMPLETED"
             const val STATUS_FAILED = "FAILED"
             const val STATUS_REMOVED = "REMOVED"
+            const val UPLOAD_WORK_TAG = "mythos_upload"
+            const val MAX_STAGED_UPLOAD_BYTES = 250L * 1024L * 1024L
             val SUPPORTED_UPLOAD_FORMATS = UploadFormatResolver.SUPPORTED_UPLOAD_FORMATS
             private val NON_ALNUM_REGEX = Regex("[^a-z0-9]")
+
+            private val FORMAT_TO_EXTERNAL_MIME: Map<String, String> =
+                mapOf(
+                    "epub" to "application/epub+zip",
+                    "pdf" to "application/pdf",
+                    "cbz" to "application/vnd.comicbook+zip",
+                    "cbr" to "application/vnd.comicbook-rar",
+                    "mobi" to "application/x-mobipocket-ebook",
+                    "azw" to "application/vnd.amazon.ebook",
+                    "azw3" to "application/x-mobi8-ebook",
+                    "txt" to "text/plain",
+                )
+
+            fun externalMimeTypeForFormat(format: String?): String {
+                val clean =
+                    format
+                        ?.trim()
+                        ?.lowercase()
+                        ?.removePrefix(".")
+                        .orEmpty()
+                return FORMAT_TO_EXTERNAL_MIME[clean] ?: "application/octet-stream"
+            }
 
             internal fun downloadWorkName(fileId: Long): String = "download_file_$fileId"
 
@@ -368,6 +461,25 @@ class TransferManager
                 } else {
                     rawUrl
                 }
+
+            /**
+             * Routes a transfer request through [apiClient] only when the server explicitly requests
+             * auth AND the resolved target is either relative (placeholder host) or matches the
+             * configured Mythos server origin. Cross-host URLs always use [storageClient] (no Bearer).
+             */
+            internal fun selectTransferClient(
+                resolvedUrl: String,
+                requiresAuth: Boolean,
+                configuredServerUrl: String,
+                apiClient: OkHttpClient,
+                storageClient: OkHttpClient,
+            ): OkHttpClient {
+                if (!requiresAuth) return storageClient
+                val parsed = resolvedUrl.toHttpUrlOrNull() ?: return storageClient
+                if (parsed.host == MythosApiInterceptor.PLACEHOLDER_HOST) return apiClient
+                val configured = configuredServerUrl.toHttpUrlOrNull()
+                return if (MythosApiInterceptor.isSameOrigin(parsed, configured)) apiClient else storageClient
+            }
 
             internal fun buildTransferForegroundInfo(
                 context: Context,
@@ -484,7 +596,8 @@ class DownloadBookWorker
 
                 return withContext(Dispatchers.IO) {
                     try {
-                        if (!authStore.currentSession().isAuthenticated) {
+                        val session = authStore.currentSession()
+                        if (!session.isAuthenticated) {
                             throw IllegalStateException("Sign in required to download.")
                         }
 
@@ -502,7 +615,14 @@ class DownloadBookWorker
 
                         val totalBytes = if (source.size > 0L) source.size else declaredTotal
                         val downloadUrl = TransferManager.resolveTransferUrl(source.url)
-                        val client = if (source.requiresAuth) apiClient else storageClient
+                        val client =
+                            TransferManager.selectTransferClient(
+                                resolvedUrl = downloadUrl,
+                                requiresAuth = source.requiresAuth,
+                                configuredServerUrl = session.serverUrl,
+                                apiClient = apiClient,
+                                storageClient = storageClient,
+                            )
                         logger.d(
                             "Transfer",
                             "Resolved download source bookId=$bookId fileId=$fileId (requiresAuth=${source.requiresAuth}, size=${totalBytes}B)",
@@ -757,21 +877,24 @@ class UploadBookWorker
                 val sizeBytes = inputData.getLong(KEY_SIZE_BYTES, 0L)
                 val sha256 = inputData.getString(KEY_SHA256).orEmpty()
                 val file = File(cachePath)
+                val fileLabel = LogRedactor.formatFileDescriptor(filename, sizeBytes)
                 if (!file.exists() || filename.isBlank() || sizeBytes <= 0L) {
+                    val ext = LogRedactor.extensionOnly(filename)
                     logger.e(
                         "Transfer",
-                        "UploadBookWorker rejected invalid input (exists=${file.exists()}, filename='$filename', size=$sizeBytes)",
+                        "UploadBookWorker rejected invalid input (exists=${file.exists()}, ext=$ext, size=${sizeBytes}B)",
                     )
                     return Result.failure()
                 }
 
-                if (!authStore.currentSession().isAuthenticated) {
-                    logger.w("Transfer", "UploadBookWorker skipped: not authenticated ('$filename')")
+                val session = authStore.currentSession()
+                if (!session.isAuthenticated) {
+                    logger.w("Transfer", "UploadBookWorker skipped: not authenticated ($fileLabel)")
                     return Result.failure(Data.Builder().putString("error", "Sign in required to upload.").build())
                 }
 
                 val notifId = (filename.hashCode() and 0x7FFF) + 50_000
-                logger.i("Transfer", "Starting upload '$filename' ($sizeBytes bytes, attempt=${runAttemptCount + 1})")
+                logger.i("Transfer", "Starting upload $fileLabel (attempt=${runAttemptCount + 1})")
                 onForeground(notifId, "Uploading $filename", 0, 100, true)
 
                 var uploadId: String? = null
@@ -799,7 +922,7 @@ class UploadBookWorker
                         uploadId = initBody.uploadId
                         logger.d(
                             "Transfer",
-                            "Upload init succeeded '$filename' (uploadId=${initBody.uploadId}, requiresAuth=${initBody.requiresAuth})",
+                            "Upload init succeeded $fileLabel (uploadId=${initBody.uploadId}, requiresAuth=${initBody.requiresAuth})",
                         )
                         val putUrl = TransferManager.resolveTransferUrl(initBody.uploadUrl)
                         val contentType = initBody.headers["Content-Type"] ?: "application/octet-stream"
@@ -841,7 +964,14 @@ class UploadBookWorker
                             }
                         }
 
-                        val client = if (initBody.requiresAuth) apiClient else storageClient
+                        val client =
+                            TransferManager.selectTransferClient(
+                                resolvedUrl = putUrl,
+                                requiresAuth = initBody.requiresAuth,
+                                configuredServerUrl = session.serverUrl,
+                                apiClient = apiClient,
+                                storageClient = storageClient,
+                            )
                         val putCall = client.newCall(putReqBuilder.build())
                         val cancelHandle =
                             currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
@@ -882,12 +1012,12 @@ class UploadBookWorker
                         file.delete()
                         logger.i(
                             "Transfer",
-                            "Upload completed '$filename' ($sizeBytes bytes, bookId=${completeBody.bookId ?: -1L})",
+                            "Upload completed $fileLabel (bookId=${completeBody.bookId ?: -1L})",
                         )
                         syncManager.syncNow(forceFull = false)
                         Result.success()
                     } catch (ce: CancellationException) {
-                        logger.i("Transfer", "Upload cancelled '$filename'; preserving staged file for reschedule")
+                        logger.i("Transfer", "Upload cancelled $fileLabel; preserving staged file for reschedule")
                         throw ce
                     } catch (e: Throwable) {
                         uploadId?.let { id ->
@@ -899,12 +1029,12 @@ class UploadBookWorker
                         if (TransferRetryPolicy.isRetryable(e, runAttemptCount)) {
                             logger.w(
                                 "Transfer",
-                                "Transient upload failure '$filename' (attempt=${runAttemptCount + 1}); keeping staged file for retry: ${e.shortMessage()}",
+                                "Transient upload failure $fileLabel (attempt=${runAttemptCount + 1}); keeping staged file for retry: ${e.shortMessage()}",
                                 e,
                             )
                             Result.retry()
                         } else {
-                            logger.e("Transfer", "Upload failed '$filename': ${e.shortMessage()}", e)
+                            logger.e("Transfer", "Upload failed $fileLabel: ${e.shortMessage()}", e)
                             file.delete()
                             Result.failure(
                                 Data.Builder().putString("error", e.localizedMessage ?: "Upload failed").build(),
