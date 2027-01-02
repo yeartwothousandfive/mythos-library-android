@@ -306,7 +306,12 @@ class ApiClientInterceptorTest {
 
                 tracker.sessionRevoked.test {
                     // Cross-origin absolute request must never carry Bearer or revoke Mythos session on 401.
-                    val foreignReq = Request.Builder().url(foreignServer.url("/cover.jpg")).get().build()
+                    val foreignReq =
+                        Request
+                            .Builder()
+                            .url(foreignServer.url("/cover.jpg"))
+                            .get()
+                            .build()
                     imageClient.newCall(foreignReq).execute().use { resp ->
                         assertEquals(401, resp.code)
                     }
@@ -319,7 +324,12 @@ class ApiClientInterceptorTest {
                     expectNoEvents()
 
                     // Same-origin absolute request still receives Bearer, without Accept: application/json.
-                    val sameOriginReq = Request.Builder().url(server.url("/api/v1/books/1/cover")).get().build()
+                    val sameOriginReq =
+                        Request
+                            .Builder()
+                            .url(server.url("/api/v1/books/1/cover"))
+                            .get()
+                            .build()
                     imageClient.newCall(sameOriginReq).execute().use { resp ->
                         assertEquals(200, resp.code)
                     }

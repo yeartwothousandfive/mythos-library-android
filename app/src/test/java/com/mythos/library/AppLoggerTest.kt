@@ -149,14 +149,18 @@ https://r2.example.com/file.epub?X-Amz-Signature=deadbeef&X-Amz-Credential=key12
 
     @Test
     fun rotatesOversizedLogFileAndPrunesExpiredLogsAndExports() {
-        val dir = java.nio.file.Files.createTempDirectory("mythos-log-retention").toFile()
+        val dir =
+            java.nio.file.Files
+                .createTempDirectory("mythos-log-retention")
+                .toFile()
         try {
             val active = java.io.File(dir, com.mythos.library.core.logging.AppLogger.ACTIVE_LOG_FILENAME)
             val rotated = java.io.File(dir, com.mythos.library.core.logging.AppLogger.ROTATED_LOG_FILENAME)
             active.writeText("x".repeat(200))
 
             assertTrue(
-                com.mythos.library.core.logging.AppLogger.rotateLogFileIfNeeded(active, rotated, maxBytes = 100L),
+                com.mythos.library.core.logging.AppLogger
+                    .rotateLogFileIfNeeded(active, rotated, maxBytes = 100L),
             )
             assertTrue(rotated.exists())
             assertEquals(200L, rotated.length())
@@ -174,7 +178,8 @@ https://r2.example.com/file.epub?X-Amz-Signature=deadbeef&X-Amz-Credential=key12
                 }
             rotated.setLastModified(now - com.mythos.library.core.logging.AppLogger.MAX_LOG_AGE_MS - 1_000L)
 
-            com.mythos.library.core.logging.AppLogger.pruneExpiredLogs(dir, nowMs = now)
+            com.mythos.library.core.logging.AppLogger
+                .pruneExpiredLogs(dir, nowMs = now)
             assertFalse("Expired export should be pruned", staleExport.exists())
             assertFalse("Expired rotated log should be pruned", rotated.exists())
             assertTrue("Fresh active log should be kept", freshLog.exists())
