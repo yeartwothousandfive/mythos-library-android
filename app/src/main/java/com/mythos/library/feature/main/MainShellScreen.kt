@@ -84,8 +84,9 @@ import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.network.MythosApiService
 import com.mythos.library.core.sync.SyncManager
 import com.mythos.library.core.sync.SyncMappers
+import com.mythos.library.core.transfer.IncomingUploadIntentParser
 import com.mythos.library.core.transfer.IncomingUploadRequest
-import com.mythos.library.core.transfer.StagedUpload
+import com.mythos.library.core.transfer.PendingUploadCandidate
 import com.mythos.library.core.transfer.TransferManager
 import com.mythos.library.core.ui.components.ConfirmActionDialog
 import com.mythos.library.core.ui.components.MythosTopBarBrandTitle
@@ -103,14 +104,12 @@ import com.mythos.library.feature.downloads.DownloadsScreen
 import com.mythos.library.feature.home.HomeScreen
 import com.mythos.library.feature.library.LibraryScreen
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.io.File
 import javax.inject.Inject
 
 private enum class TopTab(
@@ -155,8 +154,8 @@ class MainShellViewModel
         val pendingMutations: StateFlow<Int> =
             dao.observePendingMutationCount().stateIn(viewModelScope, sharePolicy, 0)
 
-        private val _pendingUploads = MutableStateFlow<List<StagedUpload>>(emptyList())
-        val pendingUploads: StateFlow<List<StagedUpload>> = _pendingUploads.asStateFlow()
+        private val _pendingUploads = MutableStateFlow<List<PendingUploadCandidate>>(emptyList())
+        val pendingUploads: StateFlow<List<PendingUploadCandidate>> = _pendingUploads.asStateFlow()
 
         private val _uploadNotice = MutableStateFlow<String?>(null)
         val uploadNotice: StateFlow<String?> = _uploadNotice.asStateFlow()
@@ -204,17 +203,21 @@ class MainShellViewModel
 
         fun stageIncomingUploads(requests: List<IncomingUploadRequest>) {
             if (requests.isEmpty()) return
+            val bounded = requests.distinctBy { it.uri }.take(IncomingUploadIntentParser.MAX_INCOMING_URIS)
             viewModelScope.launch {
-                val staged = mutableListOf<StagedUpload>()
+                val inspected = mutableListOf<PendingUploadCandidate>()
                 val errors = mutableListOf<String>()
-                requests.forEach { request ->
+                bounded.forEach { request ->
                     transferManager
-                        .stageContentUriForUpload(request.uri, request.mimeType)
-                        .onSuccess { staged.add(it) }
+                        .inspectContentUriForUpload(request.uri, request.mimeType)
+                        .onSuccess { inspected.add(it) }
                         .onFailure { errors.add(it.localizedMessage ?: "Unsupported file") }
                 }
-                if (staged.isNotEmpty()) {
-                    _pendingUploads.value = _pendingUploads.value + staged
+                if (inspected.isNotEmpty()) {
+                    _pendingUploads.value =
+                        (_pendingUploads.value + inspected)
+                            .distinctBy { it.uri }
+                            .take(IncomingUploadIntentParser.MAX_INCOMING_URIS)
                 }
                 if (errors.isNotEmpty()) {
                     _uploadNotice.value = errors.first()
@@ -223,12 +226,32 @@ class MainShellViewModel
         }
 
         fun confirmPendingUploads() {
-            val list = _pendingUploads.value
+            val candidates = _pendingUploads.value
             _pendingUploads.value = emptyList()
-            logger.i("Transfer", "User confirmed ${list.size} staged upload(s)")
-            list.forEach { transferManager.enqueueUpload(it) }
-            if (list.isNotEmpty()) {
-                _uploadNotice.value = "Queued ${list.size} book(s) for upload."
+            if (candidates.isEmpty()) return
+            logger.i("Transfer", "User confirmed ${candidates.size} upload(s); staging now")
+            viewModelScope.launch {
+                var queuedCount = 0
+                val errors = mutableListOf<String>()
+                candidates.forEach { candidate ->
+                    transferManager
+                        .stageContentUriForUpload(candidate.uri, candidate.mimeType)
+                        .onSuccess { staged ->
+                            transferManager.enqueueUpload(staged)
+                            queuedCount++
+                        }.onFailure { err ->
+                            errors.add(err.localizedMessage ?: "Failed to stage file")
+                        }
+                }
+                _uploadNotice.value =
+                    when {
+                        queuedCount > 0 && errors.isNotEmpty() ->
+                            "Queued $queuedCount book(s); ${errors.size} failed: ${errors.first()}"
+                        queuedCount > 0 ->
+                            "Queued $queuedCount book(s) for upload."
+                        errors.isNotEmpty() -> errors.first()
+                        else -> null
+                    }
             }
         }
 
@@ -236,10 +259,7 @@ class MainShellViewModel
             val list = _pendingUploads.value
             _pendingUploads.value = emptyList()
             if (list.isNotEmpty()) {
-                logger.i("Transfer", "User cancelled ${list.size} staged upload(s)")
-                viewModelScope.launch(Dispatchers.IO) {
-                    list.forEach { File(it.cachePath).delete() }
-                }
+                logger.i("Transfer", "User cancelled ${list.size} pending upload(s)")
             }
         }
 
@@ -263,6 +283,8 @@ class MainShellViewModel
         fun signOut() {
             viewModelScope.launch {
                 logger.i("Auth", "User initiated sign-out")
+                _pendingUploads.value = emptyList()
+                transferManager.clearStagedUploads()
                 runCatching { api.logout() }.onFailure { err ->
                     logger.w("Auth", "Remote logout call failed (${err.shortMessage()}); clearing local session anyway")
                 }
@@ -347,8 +369,10 @@ fun MainShellScreen(
 
     if (pendingUploads.isNotEmpty()) {
         val summary =
-            pendingUploads.joinToString("\n") {
-                "• ${it.originalFilename} (${SyncMappers.formatBytes(it.sizeBytes)})"
+            pendingUploads.joinToString("\n") { candidate ->
+                val sizeLabel =
+                    candidate.declaredSizeBytes?.let { " (${SyncMappers.formatBytes(it)})" }.orEmpty()
+                "• ${candidate.uploadFilename}$sizeLabel"
             }
         ConfirmActionDialog(
             title = "Upload to Mythos Library?",
@@ -360,11 +384,18 @@ fun MainShellScreen(
     }
 
     if (showSignOutConfirm) {
+        val signOutMessage =
+            if (pendingMutations > 0) {
+                "You have $pendingMutations unsynced offline change(s) waiting to upload. " +
+                    "Your server URL and offline files stay on this device until you switch servers, " +
+                    "but you will need your PIN to sync pending changes."
+            } else {
+                "Your server URL and downloaded offline files stay on this device, " +
+                    "but you will need your PIN to sync again."
+            }
         ConfirmActionDialog(
             title = "Sign out?",
-            message =
-                "Your server URL and downloaded offline files stay on this device, " +
-                    "but you will need your PIN to sync again.",
+            message = signOutMessage,
             confirmLabel = "Sign Out",
             isDestructive = true,
             onConfirm = {

@@ -16,28 +16,32 @@ import coil3.request.ImageRequest
 import com.mythos.library.core.common.shortMessage
 import com.mythos.library.core.logging.AppLogger
 import com.mythos.library.core.logging.LogRedactor
-import com.mythos.library.core.network.ApiClient
+import com.mythos.library.core.network.ImageClient
 import dagger.hilt.android.HiltAndroidApp
 import okhttp3.OkHttpClient
 import javax.inject.Inject
 
 @HiltAndroidApp
-class MythosApp : Application(), Configuration.Provider, SingletonImageLoader.Factory {
-
+class MythosApp :
+    Application(),
+    Configuration.Provider,
+    SingletonImageLoader.Factory {
     @Inject
     lateinit var workerFactory: HiltWorkerFactory
 
     @Inject
-    @ApiClient
-    lateinit var apiClient: OkHttpClient
+    @ImageClient
+    lateinit var imageClient: OkHttpClient
 
     @Inject
     lateinit var appLogger: AppLogger
 
     override val workManagerConfiguration: Configuration
-        get() = Configuration.Builder()
-            .setWorkerFactory(workerFactory)
-            .build()
+        get() =
+            Configuration
+                .Builder()
+                .setWorkerFactory(workerFactory)
+                .build()
 
     override fun onCreate() {
         super.onCreate()
@@ -50,13 +54,16 @@ class MythosApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =
-        ImageLoader.Builder(context)
+        ImageLoader
+            .Builder(context)
             .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { apiClient }))
-            }
-            .eventListener(
+                add(OkHttpNetworkFetcherFactory(callFactory = { imageClient }))
+            }.eventListener(
                 object : EventListener() {
-                    override fun onError(request: ImageRequest, result: ErrorResult) {
+                    override fun onError(
+                        request: ImageRequest,
+                        result: ErrorResult,
+                    ) {
                         val target = LogRedactor.sanitizeUrl(request.data.toString())
                         val err = result.throwable
                         appLogger.w(
@@ -65,17 +72,17 @@ class MythosApp : Application(), Configuration.Provider, SingletonImageLoader.Fa
                         )
                     }
                 },
-            )
-            .build()
+            ).build()
 
     private fun createNotificationChannels() {
-        val channel = NotificationChannel(
-            CHANNEL_TRANSFERS,
-            getString(R.string.notification_channel_transfers),
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-            description = getString(R.string.notification_channel_transfers_desc)
-        }
+        val channel =
+            NotificationChannel(
+                CHANNEL_TRANSFERS,
+                getString(R.string.notification_channel_transfers),
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = getString(R.string.notification_channel_transfers_desc)
+            }
         val manager = getSystemService(NotificationManager::class.java)
         manager?.createNotificationChannel(channel)
     }

@@ -105,7 +105,8 @@ class Phase4LifecycleTest {
     @Test
     fun verifyServerGuardsReentryWhileBusyAndLoginClearsInfoMessage() {
         runBlocking {
-            val vm = AuthViewModel(api, authStore, json, logger)
+            val syncManager = com.mythos.library.core.sync.SyncManager(context, api, db, dao, authStore, json, logger)
+            val vm = AuthViewModel(api, authStore, syncManager, json, logger)
             val baseUrl = server.url("/").toString().trimEnd('/')
             vm.onServerUrlChanged(baseUrl)
 

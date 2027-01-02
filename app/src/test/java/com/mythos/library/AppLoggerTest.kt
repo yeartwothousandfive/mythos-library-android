@@ -105,4 +105,81 @@ https://r2.example.com/file.epub?X-Amz-Signature=deadbeef&X-Amz-Credential=key12
         assertEquals("previous run 2", entries[1].message)
         assertEquals("startup entry", entries[2].message)
     }
+
+    @Test
+    fun redactsOffFormatSecretsJwtGenericHeadersAndMinimizesFilenames() {
+        val jwt =
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9." +
+                "eyJzdWIiOiIxMjM0NTY3ODkwIn0." +
+                "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+        val raw =
+            """
+            Authorization: Basic dXNlcjpwYXNz
+            Authorization: opaque!secret#val
+            X-Api-Key: secret_api_key_42
+            X-Custom-Token: custom_tok_99
+            jwt=$jwt
+            {"csrf_token":"csrf_abc","pin":987654}
+            https://example.com/cb?id_token=idt_123&session_token=ses_456&safe=ok
+            """.trimIndent()
+
+        val redacted = LogRedactor.redact(raw)
+        val secrets =
+            listOf(
+                "dXNlcjpwYXNz",
+                "opaque!secret#val",
+                "secret_api_key_42",
+                "custom_tok_99",
+                jwt,
+                "csrf_abc",
+                "987654",
+                "idt_123",
+                "ses_456",
+            )
+        secrets.forEach { secret ->
+            assertFalse("Secret leaked: $secret in $redacted", redacted.contains(secret))
+        }
+        assertTrue(redacted.contains("[REDACTED_JWT]"))
+        assertTrue(redacted.contains("safe=ok"))
+
+        val descriptor = LogRedactor.formatFileDescriptor("My Private Diary (2026).epub", 4096L)
+        assertEquals(".epub (4096 bytes)", descriptor)
+        assertFalse(descriptor.contains("Diary"))
+    }
+
+    @Test
+    fun rotatesOversizedLogFileAndPrunesExpiredLogsAndExports() {
+        val dir = java.nio.file.Files.createTempDirectory("mythos-log-retention").toFile()
+        try {
+            val active = java.io.File(dir, com.mythos.library.core.logging.AppLogger.ACTIVE_LOG_FILENAME)
+            val rotated = java.io.File(dir, com.mythos.library.core.logging.AppLogger.ROTATED_LOG_FILENAME)
+            active.writeText("x".repeat(200))
+
+            assertTrue(
+                com.mythos.library.core.logging.AppLogger.rotateLogFileIfNeeded(active, rotated, maxBytes = 100L),
+            )
+            assertTrue(rotated.exists())
+            assertEquals(200L, rotated.length())
+
+            val now = 1_800_000_000_000L
+            val staleExport =
+                java.io.File(dir, "mythos-logs-20260101-000000.log").apply {
+                    writeText("old export")
+                    setLastModified(now - com.mythos.library.core.logging.AppLogger.MAX_EXPORT_AGE_MS - 1_000L)
+                }
+            val freshLog =
+                java.io.File(dir, "mythos-app.log").apply {
+                    writeText("recent")
+                    setLastModified(now - 60_000L)
+                }
+            rotated.setLastModified(now - com.mythos.library.core.logging.AppLogger.MAX_LOG_AGE_MS - 1_000L)
+
+            com.mythos.library.core.logging.AppLogger.pruneExpiredLogs(dir, nowMs = now)
+            assertFalse("Expired export should be pruned", staleExport.exists())
+            assertFalse("Expired rotated log should be pruned", rotated.exists())
+            assertTrue("Fresh active log should be kept", freshLog.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

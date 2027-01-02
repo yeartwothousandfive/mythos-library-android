@@ -1,6 +1,10 @@
 package com.mythos.library.feature.reader.tts
 
-enum class VoiceQuality(val badge: String) {
+import java.net.URI
+
+enum class VoiceQuality(
+    val badge: String,
+) {
     MEDIUM("GOOD"),
     HIGH("HIGH"),
     SYSTEM("DEVICE"),
@@ -23,6 +27,7 @@ data class NarratorVoice(
     val sampleText: String,
     val engine: VoiceEngine,
     val systemVoiceName: String? = null,
+    val sha256: String? = null,
 )
 
 /**
@@ -33,126 +38,179 @@ data class NarratorVoice(
 object NarratorVoiceCatalog {
     const val SYSTEM_DEFAULT_ID = "system:default"
 
+    private const val ALLOWED_MODEL_HOST = "github.com"
+    private const val ALLOWED_MODEL_PATH_PREFIX = "/k2-fsa/sherpa-onnx/releases/download/tts-models/"
+    private const val ALLOWED_SAMPLE_HOST = "rhasspy.github.io"
+    private const val ALLOWED_SAMPLE_PATH_PREFIX = "/piper-samples/samples/"
+
     private const val MODEL_BASE_URL =
-        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models"
+        "https://$ALLOWED_MODEL_HOST/k2-fsa/sherpa-onnx/releases/download/tts-models"
     private const val SAMPLE_BASE_URL =
-        "https://rhasspy.github.io/piper-samples/samples"
+        "https://$ALLOWED_SAMPLE_HOST/piper-samples/samples"
 
-    val NEURAL_VOICES: List<NarratorVoice> = listOf(
-        NarratorVoice(
-            id = "en_US-bryce-medium-int8",
-            displayName = "Bryce",
-            accentAndGender = "American English, male",
-            description = "Mid-size model: warm, clear narration with a smaller download.",
-            quality = VoiceQuality.MEDIUM,
-            downloadSizeMb = 19.9,
-            downloadUrl = "$MODEL_BASE_URL/vits-piper-en_US-bryce-medium-int8.tar.bz2",
-            sampleUrl = "$SAMPLE_BASE_URL/en/en_US/bryce/medium/speaker_0.mp3",
-            sampleText = "The sea mist rolled across the harbor as the lanterns flickered to life.",
-            engine = VoiceEngine.NEURAL_PIPER,
-        ),
-        NarratorVoice(
-            id = "en_GB-cori-high-int8",
-            displayName = "Cori",
-            accentAndGender = "British English, female",
-            description = "Highest-detail model: rich inflection and crisp audiobook pacing.",
-            quality = VoiceQuality.HIGH,
-            downloadSizeMb = 33.4,
-            downloadUrl = "$MODEL_BASE_URL/vits-piper-en_GB-cori-high-int8.tar.bz2",
-            sampleUrl = "$SAMPLE_BASE_URL/en/en_GB/cori/high/speaker_0.mp3",
-            sampleText = "She turned the yellowed page, listening to the distant hum of the storm.",
-            engine = VoiceEngine.NEURAL_PIPER,
-        ),
-        NarratorVoice(
-            id = "en_GB-jenny_dioco-medium-int8",
-            displayName = "Jenny",
-            accentAndGender = "British English, female",
-            description = "Mid-size model: expressive, natural cadence and quick to download.",
-            quality = VoiceQuality.MEDIUM,
-            downloadSizeMb = 20.0,
-            downloadUrl = "$MODEL_BASE_URL/vits-piper-en_GB-jenny_dioco-medium-int8.tar.bz2",
-            sampleUrl = "$SAMPLE_BASE_URL/en/en_GB/jenny_dioco/medium/speaker_0.mp3",
-            sampleText = "Beneath the library dome, every whispered story waited to be found.",
-            engine = VoiceEngine.NEURAL_PIPER,
-        ),
-        NarratorVoice(
-            id = "en_US-kristin-medium-int8",
-            displayName = "Kristin",
-            accentAndGender = "American English, female",
-            description = "Mid-size model: steady, balanced voice ideal for long reading sessions.",
-            quality = VoiceQuality.MEDIUM,
-            downloadSizeMb = 19.9,
-            downloadUrl = "$MODEL_BASE_URL/vits-piper-en_US-kristin-medium-int8.tar.bz2",
-            sampleUrl = "$SAMPLE_BASE_URL/en/en_US/kristin/medium/speaker_0.mp3",
-            sampleText = "Beyond the ridge, a silver city glimmered beneath the waking stars.",
-            engine = VoiceEngine.NEURAL_PIPER,
-        ),
-        NarratorVoice(
-            id = "en_US-ryan-high-int8",
-            displayName = "Ryan",
-            accentAndGender = "American English, male",
-            description = "Highest-detail model: deep, resonant narrator well suited for fiction.",
-            quality = VoiceQuality.HIGH,
-            downloadSizeMb = 32.9,
-            downloadUrl = "$MODEL_BASE_URL/vits-piper-en_US-ryan-high-int8.tar.bz2",
-            sampleUrl = "$SAMPLE_BASE_URL/en/en_US/ryan/high/speaker_0.mp3",
-            sampleText = "The compass needle spun once, then pointed straight into the unknown.",
-            engine = VoiceEngine.NEURAL_PIPER,
-        ),
-        NarratorVoice(
-            id = "en_US-lessac-high-int8",
-            displayName = "Lessac",
-            accentAndGender = "American English, female",
-            description = "Highest-detail model: studio-clear diction for novels and non-fiction.",
-            quality = VoiceQuality.HIGH,
-            downloadSizeMb = 33.4,
-            downloadUrl = "$MODEL_BASE_URL/vits-piper-en_US-lessac-high-int8.tar.bz2",
-            sampleUrl = "$SAMPLE_BASE_URL/en/en_US/lessac/high/speaker_0.mp3",
-            sampleText = "Every great voyage begins the moment you step beyond the familiar shore.",
-            engine = VoiceEngine.NEURAL_PIPER,
-        ),
-        NarratorVoice(
-            id = "en_GB-alba-medium-int8",
-            displayName = "Alba",
-            accentAndGender = "Scottish English, female",
-            description = "Mid-size model: distinctive Scottish narrator with a light footprint.",
-            quality = VoiceQuality.MEDIUM,
-            downloadSizeMb = 20.1,
-            downloadUrl = "$MODEL_BASE_URL/vits-piper-en_GB-alba-medium-int8.tar.bz2",
-            sampleUrl = "$SAMPLE_BASE_URL/en/en_GB/alba/medium/speaker_0.mp3",
-            sampleText = "The highland wind carried the scent of pine and rain across the valley.",
-            engine = VoiceEngine.NEURAL_PIPER,
-        ),
-        NarratorVoice(
-            id = "en_US-amy-medium-int8",
-            displayName = "Amy",
-            accentAndGender = "American English, female",
-            description = "Mid-size model: friendly, crisp narration with fast synthesis.",
-            quality = VoiceQuality.MEDIUM,
-            downloadSizeMb = 20.1,
-            downloadUrl = "$MODEL_BASE_URL/vits-piper-en_US-amy-medium-int8.tar.bz2",
-            sampleUrl = "$SAMPLE_BASE_URL/en/en_US/amy/medium/speaker_0.mp3",
-            sampleText = "A single spark drifted upward, illuminating the ancient hall in gold.",
-            engine = VoiceEngine.NEURAL_PIPER,
-        ),
-    )
+    private val SAFE_VOICE_ID_REGEX = Regex("^[A-Za-z0-9._-]{1,80}$")
+    private val SHA256_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
 
-    val SYSTEM_DEFAULT_VOICE = NarratorVoice(
-        id = SYSTEM_DEFAULT_ID,
-        displayName = "System Narrator",
-        accentAndGender = "Device default",
-        description = "Built-in Android text-to-speech voice. Ready immediately with no download.",
-        quality = VoiceQuality.SYSTEM,
-        downloadSizeMb = 0.0,
-        downloadUrl = null,
-        sampleUrl = null,
-        sampleText = "Mythos Library is ready to read aloud using your device's built-in voice.",
-        engine = VoiceEngine.ANDROID_SYSTEM,
-        systemVoiceName = null,
-    )
+    val NEURAL_VOICES: List<NarratorVoice> =
+        listOf(
+            NarratorVoice(
+                id = "en_US-bryce-medium-int8",
+                displayName = "Bryce",
+                accentAndGender = "American English, male",
+                description = "Mid-size model: warm, clear narration with a smaller download.",
+                quality = VoiceQuality.MEDIUM,
+                downloadSizeMb = 19.9,
+                downloadUrl = "$MODEL_BASE_URL/vits-piper-en_US-bryce-medium-int8.tar.bz2",
+                sampleUrl = "$SAMPLE_BASE_URL/en/en_US/bryce/medium/speaker_0.mp3",
+                sampleText = "The sea mist rolled across the harbor as the lanterns flickered to life.",
+                engine = VoiceEngine.NEURAL_PIPER,
+                sha256 = "89cd4f464c91579440565927bfca9d26555f577c4e37431167568c934fdb82f6",
+            ),
+            NarratorVoice(
+                id = "en_GB-cori-high-int8",
+                displayName = "Cori",
+                accentAndGender = "British English, female",
+                description = "Highest-detail model: rich inflection and crisp audiobook pacing.",
+                quality = VoiceQuality.HIGH,
+                downloadSizeMb = 33.4,
+                downloadUrl = "$MODEL_BASE_URL/vits-piper-en_GB-cori-high-int8.tar.bz2",
+                sampleUrl = "$SAMPLE_BASE_URL/en/en_GB/cori/high/speaker_0.mp3",
+                sampleText = "She turned the yellowed page, listening to the distant hum of the storm.",
+                engine = VoiceEngine.NEURAL_PIPER,
+                sha256 = "115adb9000159c3a90076fff8ba75ae4d26ccbbc749a444a24dc277b0dad872b",
+            ),
+            NarratorVoice(
+                id = "en_GB-jenny_dioco-medium-int8",
+                displayName = "Jenny",
+                accentAndGender = "British English, female",
+                description = "Mid-size model: expressive, natural cadence and quick to download.",
+                quality = VoiceQuality.MEDIUM,
+                downloadSizeMb = 20.0,
+                downloadUrl = "$MODEL_BASE_URL/vits-piper-en_GB-jenny_dioco-medium-int8.tar.bz2",
+                sampleUrl = "$SAMPLE_BASE_URL/en/en_GB/jenny_dioco/medium/speaker_0.mp3",
+                sampleText = "Beneath the library dome, every whispered story waited to be found.",
+                engine = VoiceEngine.NEURAL_PIPER,
+                sha256 = "db7ed4edd3c1e28b1afdecd9a77f5cb44db326f687632ffd364be513ec6a11e6",
+            ),
+            NarratorVoice(
+                id = "en_US-kristin-medium-int8",
+                displayName = "Kristin",
+                accentAndGender = "American English, female",
+                description = "Mid-size model: steady, balanced voice ideal for long reading sessions.",
+                quality = VoiceQuality.MEDIUM,
+                downloadSizeMb = 19.9,
+                downloadUrl = "$MODEL_BASE_URL/vits-piper-en_US-kristin-medium-int8.tar.bz2",
+                sampleUrl = "$SAMPLE_BASE_URL/en/en_US/kristin/medium/speaker_0.mp3",
+                sampleText = "Beyond the ridge, a silver city glimmered beneath the waking stars.",
+                engine = VoiceEngine.NEURAL_PIPER,
+                sha256 = "16289d7ee8e6b2311a0a0af6531a55f498f82499644a1bb6fddb991fe6fa950c",
+            ),
+            NarratorVoice(
+                id = "en_US-ryan-high-int8",
+                displayName = "Ryan",
+                accentAndGender = "American English, male",
+                description = "Highest-detail model: deep, resonant narrator well suited for fiction.",
+                quality = VoiceQuality.HIGH,
+                downloadSizeMb = 32.9,
+                downloadUrl = "$MODEL_BASE_URL/vits-piper-en_US-ryan-high-int8.tar.bz2",
+                sampleUrl = "$SAMPLE_BASE_URL/en/en_US/ryan/high/speaker_0.mp3",
+                sampleText = "The compass needle spun once, then pointed straight into the unknown.",
+                engine = VoiceEngine.NEURAL_PIPER,
+                sha256 = "df13fc140db80fd586e98834cad703a8988c1004748daa068dd07a59e502013e",
+            ),
+            NarratorVoice(
+                id = "en_US-lessac-high-int8",
+                displayName = "Lessac",
+                accentAndGender = "American English, female",
+                description = "Highest-detail model: studio-clear diction for novels and non-fiction.",
+                quality = VoiceQuality.HIGH,
+                downloadSizeMb = 33.4,
+                downloadUrl = "$MODEL_BASE_URL/vits-piper-en_US-lessac-high-int8.tar.bz2",
+                sampleUrl = "$SAMPLE_BASE_URL/en/en_US/lessac/high/speaker_0.mp3",
+                sampleText = "Every great voyage begins the moment you step beyond the familiar shore.",
+                engine = VoiceEngine.NEURAL_PIPER,
+                sha256 = "f06e85ae07ca11adae6d3b8cedff4b600fa1181a354f1f86779866b86b2fdb33",
+            ),
+            NarratorVoice(
+                id = "en_GB-alba-medium-int8",
+                displayName = "Alba",
+                accentAndGender = "Scottish English, female",
+                description = "Mid-size model: distinctive Scottish narrator with a light footprint.",
+                quality = VoiceQuality.MEDIUM,
+                downloadSizeMb = 20.1,
+                downloadUrl = "$MODEL_BASE_URL/vits-piper-en_GB-alba-medium-int8.tar.bz2",
+                sampleUrl = "$SAMPLE_BASE_URL/en/en_GB/alba/medium/speaker_0.mp3",
+                sampleText = "The highland wind carried the scent of pine and rain across the valley.",
+                engine = VoiceEngine.NEURAL_PIPER,
+                sha256 = "f7581d123ae977f64f3032bb247d4deeac8440e881d918d36fdd36d8f1030fb7",
+            ),
+            NarratorVoice(
+                id = "en_US-amy-medium-int8",
+                displayName = "Amy",
+                accentAndGender = "American English, female",
+                description = "Mid-size model: friendly, crisp narration with fast synthesis.",
+                quality = VoiceQuality.MEDIUM,
+                downloadSizeMb = 20.1,
+                downloadUrl = "$MODEL_BASE_URL/vits-piper-en_US-amy-medium-int8.tar.bz2",
+                sampleUrl = "$SAMPLE_BASE_URL/en/en_US/amy/medium/speaker_0.mp3",
+                sampleText = "A single spark drifted upward, illuminating the ancient hall in gold.",
+                engine = VoiceEngine.NEURAL_PIPER,
+                sha256 = "bd23c0aa629eb3719448582f45ede49e8fa6a679061fed5eab16a6a6fd8e7e82",
+            ),
+        )
 
-    fun findNeuralById(voiceId: String): NarratorVoice? =
-        NEURAL_VOICES.firstOrNull { it.id == voiceId }
+    val SYSTEM_DEFAULT_VOICE =
+        NarratorVoice(
+            id = SYSTEM_DEFAULT_ID,
+            displayName = "System Narrator",
+            accentAndGender = "Device default",
+            description = "Built-in Android text-to-speech voice. Ready immediately with no download.",
+            quality = VoiceQuality.SYSTEM,
+            downloadSizeMb = 0.0,
+            downloadUrl = null,
+            sampleUrl = null,
+            sampleText = "Mythos Library is ready to read aloud using your device's built-in voice.",
+            engine = VoiceEngine.ANDROID_SYSTEM,
+            systemVoiceName = null,
+        )
+
+    fun findNeuralById(voiceId: String): NarratorVoice? = NEURAL_VOICES.firstOrNull { it.id == voiceId }
+
+    fun isSafeVoiceId(voiceId: String): Boolean =
+        SAFE_VOICE_ID_REGEX.matches(voiceId) &&
+            voiceId != "." &&
+            voiceId != ".." &&
+            !voiceId.contains("..")
+
+    fun isAllowedDownloadUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        return uri.scheme.equals("https", ignoreCase = true) &&
+            uri.userInfo == null &&
+            uri.host.equals(ALLOWED_MODEL_HOST, ignoreCase = true) &&
+            (uri.port == -1 || uri.port == 443) &&
+            uri.rawPath.orEmpty().startsWith(ALLOWED_MODEL_PATH_PREFIX)
+    }
+
+    fun isAllowedSampleUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        return uri.scheme.equals("https", ignoreCase = true) &&
+            uri.userInfo == null &&
+            uri.host.equals(ALLOWED_SAMPLE_HOST, ignoreCase = true) &&
+            (uri.port == -1 || uri.port == 443) &&
+            uri.rawPath.orEmpty().startsWith(ALLOWED_SAMPLE_PATH_PREFIX)
+    }
+
+    /** Fails closed when [expectedSha256] is missing/malformed or does not match [actualSha256]. */
+    fun verifyArchiveSha256(
+        actualSha256: String,
+        expectedSha256: String?,
+    ): Boolean {
+        if (expectedSha256.isNullOrBlank() || !SHA256_HEX_REGEX.matches(expectedSha256)) return false
+        if (!SHA256_HEX_REGEX.matches(actualSha256)) return false
+        return actualSha256.equals(expectedSha256, ignoreCase = true)
+    }
 }
 
 sealed interface VoiceInstallState {
