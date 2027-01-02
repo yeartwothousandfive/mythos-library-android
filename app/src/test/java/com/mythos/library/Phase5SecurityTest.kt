@@ -182,27 +182,17 @@ class Phase5SecurityTest {
                     BookEntity(
                         id = 1L,
                         title = "Server A Book",
-                        subtitle = null,
                         authorsDisplay = "Author A",
-                        description = null,
-                        seriesName = null,
-                        seriesVolume = null,
                         readingStatus = "reading",
                         personalRating = 5,
                         isFavorite = true,
-                        hasCover = false,
-                        coverUrl = null,
-                        coverHash = null,
                         progressPercent = 40.0,
-                        lastOpenedAt = null,
-                        createdAt = null,
-                        updatedAt = null,
                     ),
                 ),
             )
             dao.enqueueMutation(
                 SyncOutboxEntity(
-                    type = SyncManager.MUTATION_FAVORITE,
+                    mutationType = SyncManager.MUTATION_FAVORITE,
                     entityId = 1L,
                     payloadJson = "{}",
                     createdAtEpochMs = 1L,
