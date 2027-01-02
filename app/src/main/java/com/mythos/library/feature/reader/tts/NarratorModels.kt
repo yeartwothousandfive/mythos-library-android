@@ -215,22 +215,31 @@ object NarratorVoiceCatalog {
 
 sealed interface VoiceInstallState {
     data object NotInstalled : VoiceInstallState
+
     data class Downloading(
         val progress: Float,
         val bytesRead: Long,
         val totalBytes: Long,
     ) : VoiceInstallState
+
     data object Extracting : VoiceInstallState
+
     data class Installed(
         val sizeBytes: Long,
         val modelPath: String,
         val tokensPath: String,
         val dataDirPath: String,
     ) : VoiceInstallState
-    data class Failed(val message: String) : VoiceInstallState
+
+    data class Failed(
+        val message: String,
+    ) : VoiceInstallState
 }
 
-enum class SleepTimerOption(val label: String, val durationMs: Long?) {
+enum class SleepTimerOption(
+    val label: String,
+    val durationMs: Long?,
+) {
     OFF("Off", null),
     MIN_5("5 min", 5 * 60_000L),
     MIN_10("10 min", 10 * 60_000L),

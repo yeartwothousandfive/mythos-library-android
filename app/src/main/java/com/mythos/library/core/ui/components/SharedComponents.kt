@@ -67,7 +67,8 @@ fun resolveCoverUrl(
     ) {
         return trimmedPath
     }
-    if (trimmedPath.contains("://") || trimmedPath.startsWith("data:", ignoreCase = true) ||
+    if (trimmedPath.contains("://") ||
+        trimmedPath.startsWith("data:", ignoreCase = true) ||
         trimmedPath.startsWith("javascript:", ignoreCase = true)
     ) {
         return null

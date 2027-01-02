@@ -221,134 +221,134 @@ class AppLogBuffer(
         }
     }
 
-        fun clear() {
-            synchronized(lock) {
-                deque.clear()
-                _entries.value = emptyList()
-            }
-        }
-
-        companion object {
-            const val DEFAULT_MAX_ENTRIES = 1000
-            private const val MAX_STACK_LINES = 250
-
-            val TIMESTAMP_FMT: DateTimeFormatter =
-                DateTimeFormatter
-                    .ofPattern("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
-                    .withZone(ZoneOffset.UTC)
-
-            private val LINE_REGEX =
-                Regex("^(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}) \\[([DIWE])] ([^:]+): (.*)$")
-
-            fun formatEntries(
-                entries: List<LogEntry>,
-                header: String? = null,
-            ): String =
-                buildString {
-                    if (!header.isNullOrBlank()) {
-                        append(header.trimEnd())
-                        append("\n\n")
-                    }
-                    if (entries.isEmpty()) {
-                        append("(no log entries)")
-                    } else {
-                        entries.forEachIndexed { index, entry ->
-                            if (index > 0) append('\n')
-                            append(entry.formatLine())
-                        }
-                    }
-                }
-
-            private fun formatThrowable(throwable: Throwable): String {
-                val sw = StringWriter()
-                throwable.printStackTrace(PrintWriter(sw))
-                val lines = sw.toString().lines().filter { it.isNotBlank() }
-                val truncated =
-                    if (lines.size > MAX_STACK_LINES) {
-                        lines.take(MAX_STACK_LINES) + "    ... (${lines.size - MAX_STACK_LINES} more lines)"
-                    } else {
-                        lines
-                    }
-                return LogRedactor.redact(truncated.joinToString("\n"))
-            }
+    fun clear() {
+        synchronized(lock) {
+            deque.clear()
+            _entries.value = emptyList()
         }
     }
 
-    @Singleton
-    class AppLogger
-        @Inject
-        constructor(
-            @ApplicationContext private val context: Context,
-        ) {
-            private val fileLock = Any()
-            private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
-            private val buffer = AppLogBuffer(maxEntries = AppLogBuffer.DEFAULT_MAX_ENTRIES)
+    companion object {
+        const val DEFAULT_MAX_ENTRIES = 1000
+        private const val MAX_STACK_LINES = 250
 
-            @Volatile
-            private var crashHandlerInstalled = false
+        val TIMESTAMP_FMT: DateTimeFormatter =
+            DateTimeFormatter
+                .ofPattern("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
+                .withZone(ZoneOffset.UTC)
 
-            val entries: StateFlow<List<LogEntry>> = buffer.entries
+        private val LINE_REGEX =
+            Regex("^(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}) \\[([DIWE])] ([^:]+): (.*)$")
 
-            init {
-                ioScope.launch { loadPersistedLogs() }
-            }
-
-            fun d(
-                tag: String,
-                message: String,
-            ) = log(LogLevel.DEBUG, tag, message, null)
-
-            fun i(
-                tag: String,
-                message: String,
-            ) = log(LogLevel.INFO, tag, message, null)
-
-            fun w(
-                tag: String,
-                message: String,
-                throwable: Throwable? = null,
-            ) = log(LogLevel.WARN, tag, message, throwable)
-
-            fun e(
-                tag: String,
-                message: String,
-                throwable: Throwable? = null,
-            ) = log(LogLevel.ERROR, tag, message, throwable)
-
-            fun log(
-                level: LogLevel,
-                tag: String,
-                message: String,
-                throwable: Throwable? = null,
-            ) {
-                logInternal(level, tag, message, throwable, synchronousPersist = false)
-            }
-
-            private fun logInternal(
-                level: LogLevel,
-                tag: String,
-                message: String,
-                throwable: Throwable?,
-                synchronousPersist: Boolean,
-            ) {
-                val entry = buffer.append(level, tag, message, throwable)
-                if (synchronousPersist) {
-                    persistEntry(entry)
-                } else {
-                    ioScope.launch { persistEntry(entry) }
+        fun formatEntries(
+            entries: List<LogEntry>,
+            header: String? = null,
+        ): String =
+            buildString {
+                if (!header.isNullOrBlank()) {
+                    append(header.trimEnd())
+                    append("\n\n")
                 }
-                if (BuildConfig.DEBUG || level == LogLevel.WARN || level == LogLevel.ERROR) {
-                    runCatching {
-                        val logTag = "Mythos/${entry.tag}".take(23)
-                        when (level) {
-                            LogLevel.DEBUG -> Log.d(logTag, entry.message)
-                            LogLevel.INFO -> Log.i(logTag, entry.message)
-                            LogLevel.WARN -> Log.w(logTag, entry.message)
-                            LogLevel.ERROR -> Log.e(logTag, entry.message)
-                        }
+                if (entries.isEmpty()) {
+                    append("(no log entries)")
+                } else {
+                    entries.forEachIndexed { index, entry ->
+                        if (index > 0) append('\n')
+                        append(entry.formatLine())
                     }
                 }
             }
+
+        private fun formatThrowable(throwable: Throwable): String {
+            val sw = StringWriter()
+            throwable.printStackTrace(PrintWriter(sw))
+            val lines = sw.toString().lines().filter { it.isNotBlank() }
+            val truncated =
+                if (lines.size > MAX_STACK_LINES) {
+                    lines.take(MAX_STACK_LINES) + "    ... (${lines.size - MAX_STACK_LINES} more lines)"
+                } else {
+                    lines
+                }
+            return LogRedactor.redact(truncated.joinToString("\n"))
+        }
+    }
+}
+
+@Singleton
+class AppLogger
+    @Inject
+    constructor(
+        @ApplicationContext private val context: Context,
+    ) {
+        private val fileLock = Any()
+        private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+        private val buffer = AppLogBuffer(maxEntries = AppLogBuffer.DEFAULT_MAX_ENTRIES)
+
+        @Volatile
+        private var crashHandlerInstalled = false
+
+        val entries: StateFlow<List<LogEntry>> = buffer.entries
+
+        init {
+            ioScope.launch { loadPersistedLogs() }
+        }
+
+        fun d(
+            tag: String,
+            message: String,
+        ) = log(LogLevel.DEBUG, tag, message, null)
+
+        fun i(
+            tag: String,
+            message: String,
+        ) = log(LogLevel.INFO, tag, message, null)
+
+        fun w(
+            tag: String,
+            message: String,
+            throwable: Throwable? = null,
+        ) = log(LogLevel.WARN, tag, message, throwable)
+
+        fun e(
+            tag: String,
+            message: String,
+            throwable: Throwable? = null,
+        ) = log(LogLevel.ERROR, tag, message, throwable)
+
+        fun log(
+            level: LogLevel,
+            tag: String,
+            message: String,
+            throwable: Throwable? = null,
+        ) {
+            logInternal(level, tag, message, throwable, synchronousPersist = false)
+        }
+
+        private fun logInternal(
+            level: LogLevel,
+            tag: String,
+            message: String,
+            throwable: Throwable?,
+            synchronousPersist: Boolean,
+        ) {
+            val entry = buffer.append(level, tag, message, throwable)
+            if (synchronousPersist) {
+                persistEntry(entry)
+            } else {
+                ioScope.launch { persistEntry(entry) }
+            }
+            if (BuildConfig.DEBUG || level == LogLevel.WARN || level == LogLevel.ERROR) {
+                runCatching {
+                    val logTag = "Mythos/${entry.tag}".take(23)
+                    when (level) {
+                        LogLevel.DEBUG -> Log.d(logTag, entry.message)
+                        LogLevel.INFO -> Log.i(logTag, entry.message)
+                        LogLevel.WARN -> Log.w(logTag, entry.message)
+                        LogLevel.ERROR -> Log.e(logTag, entry.message)
+                    }
+                }
+            }
+        }
 
         fun clear() {
             buffer.clear()

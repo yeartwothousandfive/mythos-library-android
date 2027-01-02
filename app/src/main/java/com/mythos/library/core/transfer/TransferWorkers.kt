@@ -265,10 +265,8 @@ class TransferManager
                     }
 
                     val shaHex = digest.digest().toHexString()
-                    logger.i(
-                        "Transfer",
-                        "Staged upload ${LogRedactor.formatFileDescriptor(uploadExt, totalBytes)} (sha256=${shaHex.take(12)}…)",
-                    )
+                    val fileLabel = LogRedactor.formatFileDescriptor(uploadExt, totalBytes)
+                    logger.i("Transfer", "Staged upload $fileLabel (sha256=${shaHex.take(12)}…)")
                     StagedUpload(
                         cachePath = tempFile.absolutePath,
                         originalFilename = uploadFilename,
@@ -417,7 +415,12 @@ class TransferManager
                 )
 
             fun externalMimeTypeForFormat(format: String?): String {
-                val clean = format?.trim()?.lowercase()?.removePrefix(".").orEmpty()
+                val clean =
+                    format
+                        ?.trim()
+                        ?.lowercase()
+                        ?.removePrefix(".")
+                        .orEmpty()
                 return FORMAT_TO_EXTERNAL_MIME[clean] ?: "application/octet-stream"
             }
 
@@ -876,9 +879,10 @@ class UploadBookWorker
                 val file = File(cachePath)
                 val fileLabel = LogRedactor.formatFileDescriptor(filename, sizeBytes)
                 if (!file.exists() || filename.isBlank() || sizeBytes <= 0L) {
+                    val ext = LogRedactor.extensionOnly(filename)
                     logger.e(
                         "Transfer",
-                        "UploadBookWorker rejected invalid input (exists=${file.exists()}, ext=${LogRedactor.extensionOnly(filename)}, size=${sizeBytes}B)",
+                        "UploadBookWorker rejected invalid input (exists=${file.exists()}, ext=$ext, size=${sizeBytes}B)",
                     )
                     return Result.failure()
                 }
